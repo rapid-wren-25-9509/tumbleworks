@@ -95,18 +95,77 @@ export function buildStarTower(game) {
 }
 
 /**
+ * A pre-built bridge across the chasm: four overlapping deck beams spanning
+ * the gap, pinned down by anchor blocks on both banks. 8 parts.
+ */
+export function buildPresetBridge(game) {
+  const g = YARD.groundY;
+  // Deck beams, overlapping 12 px at the seams, ends resting on the banks.
+  place(game, 'beam', 590, g - 8);
+  place(game, 'beam', 690, g - 8);
+  place(game, 'beam', 790, g - 8);
+  place(game, 'beam', 890, g - 8);
+  // Anchor blocks on top of the deck ends, pinning it to the banks.
+  place(game, 'block', 560, g - 44);
+  place(game, 'block', 616, g - 44);
+  place(game, 'block', 864, g - 44);
+  place(game, 'block', 920, g - 44);
+  stepN(game, 90);
+}
+
+/**
+ * A wheeled cart build: a beam bed on two wheels with a block on top.
+ * Works in either mode — launch it with L in TOWER, or drive it in BRIDGE.
+ */
+export function buildPresetCar(game) {
+  const g = YARD.groundY;
+  const cx = 420;
+  place(game, 'wheel', cx - 42, g - 20);
+  place(game, 'wheel', cx + 42, g - 20);
+  place(game, 'beam', cx, g - 46);
+  place(game, 'block', cx, g - 82);
+  stepN(game, 60);
+}
+
+/**
+ * Apply a scene preset: clears the yard, switches mode where the preset
+ * needs one, and builds the demo. Returns the number of parts placed.
+ */
+export function applyPreset(game, name) {
+  if (name === 'tower') {
+    game.setMode('tower');
+    buildStarTower(game);
+  } else if (name === 'bridge') {
+    game.setMode('bridge');
+    buildPresetBridge(game);
+  } else if (name === 'car') {
+    game.world.clearAll();
+    buildPresetCar(game);
+  } else if (name === 'empty') {
+    game.world.clearAll();
+  } else {
+    return 0;
+  }
+  game.log('preset', `Preset: ${name.toUpperCase()} placed (${game.world.parts.length} parts)`);
+  return game.world.parts.length;
+}
+
+/**
  * Set up a screenshot scene. For 'collapse' the test is started and the
  * engine is stepped until the ball is mid-swing through the tower, then the
- * game is frozen so the frame holds. Returns the number of steps run.
+ * game is frozen so the frame holds. For 'bridge' the cart is launched and
+ * the engine is stepped until it is mid-crossing. Returns the steps run.
  */
 export function setupShot(game, name) {
   game.world.clearAll();
   if (name === 'title') {
+    game.setMode('tower');
     buildDemoTower(game);
     game.screen = 'title';
     return 0;
   }
   if (name === 'build') {
+    game.setMode('tower');
     buildPlayTower(game);
     game.screen = 'build';
     game.input.selected = 'beam';
@@ -114,6 +173,7 @@ export function setupShot(game, name) {
     return 0;
   }
   if (name === 'collapse') {
+    game.setMode('tower');
     buildStarTower(game);
     game.screen = 'test';
     game.world.startTest();
@@ -128,10 +188,30 @@ export function setupShot(game, name) {
     game.frozen = true;
     return steps;
   }
-  if (name === 'result') {
-    buildStarTower(game);
+  if (name === 'bridge') {
+    game.setMode('bridge');
+    buildPresetBridge(game);
+    game.screen = 'build';
+    game.world.startBridge();
     game.screen = 'test';
-    game.world.startTest();
+    // Step until the cart is mid-gap on the bridge, then freeze the frame.
+    let steps = 0;
+    while (steps < 300) {
+      game.world.step(STEP);
+      steps++;
+      const bed = game.world.cart && game.world.cart.bed;
+      if (bed && bed.position.x > 700 && steps > 40) break;
+    }
+    game.frozen = true;
+    return steps;
+  }
+  if (name === 'result') {
+    // A bridge run's result screen: it shows the new mode's grade, stats
+    // and log. (Falls back to a tower result if the cart never finishes.)
+    game.setMode('bridge');
+    buildPresetBridge(game);
+    game.screen = 'test';
+    game.world.startBridge();
     let steps = 0;
     while (!game.world.testDone() && steps < 1200) {
       game.world.step(STEP);
@@ -204,6 +284,77 @@ export function runSelfTest(game) {
       if (game.tryPlace(300 + (i % 5) * 60, 300 - Math.floor(i / 5) * 60)) placed++;
     }
     check('budget caps at 20', placed === 20, `placed=${placed}`);
+
+    // 7. Mode switch: bridge ground is two slabs with a chasm between them.
+    game.setMode('bridge');
+    check('bridge mode set', game.mode === 'bridge' && game.world.mode === 'bridge', `mode=${game.mode}`);
+    check('bridge ground is two slabs', game.world.groundBodies.length === 2,
+      `${game.world.groundBodies.length} slabs`);
+    check('bridge ground has a gap', game.world.groundSlabs.length === 2 &&
+      game.world.groundSlabs[1].x - (game.world.groundSlabs[0].x + game.world.groundSlabs[0].w) > 200,
+      `gap=${game.world.groundSlabs[1].x - (game.world.groundSlabs[0].x + game.world.groundSlabs[0].w)}px`);
+    game.setMode('tower');
+    check('back to tower ground', game.world.groundBodies.length === 1 && game.mode === 'tower', '');
+
+    // 8. Bridge run: preset bridge, launch the cart, it crosses to the flag.
+    game.setMode('bridge');
+    const presetParts = applyPreset(game, 'bridge');
+    check('bridge preset places 8 parts', presetParts === 8, `${presetParts} parts`);
+    check('bridge spans the gap', game.world.bridgeSpanM() >= 10,
+      `span=${game.world.bridgeSpanM().toFixed(1)} m`);
+    const launched = game.world.startBridge();
+    check('cart launches', launched && !!game.world.cart, '');
+    let bSteps = 0;
+    while (!game.world.testDone() && bSteps < 1200) {
+      game.world.step(STEP);
+      bSteps++;
+    }
+    check('bridge test finishes', game.world.testDone(), `${bSteps} steps`);
+    check('cart crossed the gap', game.world.cartCrossed || game.world.flagReached,
+      `crossed=${game.world.cartCrossed} flag=${game.world.flagReached} dist=${game.world.cartDistanceM().toFixed(1)}m`);
+    check('flag reached', game.world.flagReached, `dist=${game.world.cartDistanceM().toFixed(1)}m`);
+    game.finishTest();
+    check('bridge result shows', game.screen === 'result' && !!game.result && game.result.mode === 'bridge',
+      `screen=${game.screen} mode=${game.result ? game.result.mode : '?'}`);
+    check('bridge result has real numbers', game.result && game.result.score > 0 && game.result.cartDistanceM > 0,
+      `score=${game.result ? game.result.score : '?'} dist=${game.result ? game.result.cartDistanceM.toFixed(1) : '?'}`);
+
+    // 9. Bridge grades, unit-checked directly.
+    check('bridge grade S', computeGrade({ mode: 'bridge', flagReached: true, intact: 12, score: 1500 }) === 'S', '');
+    check('bridge grade A', computeGrade({ mode: 'bridge', flagReached: true, intact: 7, score: 900 }) === 'A', '');
+    check('bridge grade B via flag', computeGrade({ mode: 'bridge', flagReached: true, intact: 3, score: 600 }) === 'B', '');
+    check('bridge grade B via intact', computeGrade({ mode: 'bridge', flagReached: false, intact: 9, score: 500 }) === 'B', '');
+    check('bridge grade C', computeGrade({ mode: 'bridge', flagReached: false, intact: 4, score: 300 }) === 'C', '');
+
+    // 10. Presets: tower, car and empty.
+    game.setMode('tower');
+    const towerParts = applyPreset(game, 'tower');
+    check('tower preset places 14 parts', towerParts === 14, `${towerParts} parts`);
+    check('tower preset reaches the star', game.world.starReached, '');
+    game.world.clearAll();
+    const carParts = applyPreset(game, 'car');
+    check('car preset places 4 parts', carParts === 4, `${carParts} parts`);
+    check('car preset has wheels', game.world.parts.some((p) => p.kind === 'wheel'), '');
+    const emptyParts = applyPreset(game, 'empty');
+    check('empty preset clears the yard', emptyParts === 0 && game.world.parts.length === 0, '');
+
+    // 11. Wind: a balloon drifts with the wind; slow-mo: the world runs slower.
+    game.rebuild();
+    game.world.wind = 2;
+    const balloon = createPart('balloon', 640, 300);
+    game.world.placePart(balloon);
+    const bx0 = balloon.bodies[0].position.x;
+    stepN(game, 60);
+    check('wind pushes a balloon', balloon.bodies[0].position.x > bx0 + 10,
+      `dx=${(balloon.bodies[0].position.x - bx0).toFixed(1)}px`);
+    game.world.wind = 0;
+    const t0 = game.world.time;
+    game.setSlowmo(true);
+    for (let i = 0; i < 60; i++) game._step(STEP * game.timeScale);
+    check('slow-mo slows the world', Math.abs((game.world.time - t0) - 0.35) < 0.1,
+      `advanced=${(game.world.time - t0).toFixed(2)}s in 60 steps`);
+    game.setSlowmo(false);
+    check('slow-mo off restores speed', game.timeScale === 1, `timeScale=${game.timeScale}`);
   } catch (err) {
     report.checks.push({ name: 'no exception', ok: false, detail: String(err && err.stack || err) });
     report.pass = false;
