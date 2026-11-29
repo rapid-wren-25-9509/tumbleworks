@@ -1,0 +1,390 @@
+// The physics world: the matter.js engine, the yard (ground, walls, crane),
+// the wrecking ball on its chain, the star, the earthquake, debris particles
+// and the run event log. This module owns the simulation; main.js owns the
+// screens and the loop that steps it.
+
+import { FIELD, LAYOUT, YARD, TEST, SCORE, BUDGET, PARTS } from './config.js';
+import { addPart, removePart, mainBody } from './parts.js';
+import { mulberry32, range } from './random.js';
+
+const { Engine, Bodies, Body, Composite, Constraint, Events } = window.Matter;
+
+/** Pixels per metre, for the height readout (the star sits at 23 m). */
+export const PX_PER_M = 20;
+
+export class World {
+  constructor(sfx, onEvent) {
+    this.sfx = sfx;
+    this.onEvent = onEvent; // (kind, text) -> run log entry
+    this.engine = Engine.create({ enableSleeping: false });
+    this.engine.gravity.y = 1;
+    this.world = this.engine.world;
+    this.rand = mulberry32(20261129);
+    this.parts = []; // placed player parts, in placement order
+    this.particles = []; // {x,y,vx,vy,life,maxLife,color,size,grav}
+    this.dust = []; // ambient dust motes, cosmetic
+    this.clouds = [];
+    for (let i = 0; i < 5; i++) {
+      this.clouds.push({
+        x: range(this.rand, 0, FIELD.width), y: range(this.rand, 60, 200),
+        s: range(this.rand, 0.6, 1.4), speed: range(this.rand, 2, 6),
+      });
+    }
+    for (let i = 0; i < 26; i++) {
+      this.dust.push({
+        x: range(this.rand, LAYOUT.play.x, LAYOUT.play.x + LAYOUT.play.w),
+        y: range(this.rand, LAYOUT.play.y, YARD.groundY),
+        r: range(this.rand, 1, 2.4), drift: range(this.rand, 2, 9),
+      });
+    }
+    this.time = 0;
+    this.testTime = 0;
+    this.testing = false;
+    this.quakeT = 0;
+    this.shake = 0; // screen-shake magnitude, decays each step
+    this.starReached = false;
+    this.starFlash = 0;
+    this.ballHits = 0;
+    this.bombsUsed = 0;
+    this.collapses = 0;
+    this.maxHeightM = 0;
+    this.settledT = 0;
+    this.launched = false;
+    this._buildYard();
+    this._buildCrane();
+    this._wireCollisions();
+  }
+
+  // ---- static yard -------------------------------------------------------
+
+  _buildYard() {
+    const p = LAYOUT.play;
+    const ground = Bodies.rectangle(
+      p.x + p.w / 2, YARD.groundY + YARD.groundH / 2, p.w + 40, YARD.groundH,
+      { isStatic: true, friction: 0.9, label: 'ground' },
+    );
+    const leftWall = Bodies.rectangle(
+      p.x - 10, YARD.groundY - 300, 20, 640,
+      { isStatic: true, friction: 0.2, label: 'wall' },
+    );
+    const rightWall = Bodies.rectangle(
+      p.x + p.w + 10, YARD.groundY - 300, 20, 640,
+      { isStatic: true, friction: 0.2, label: 'wall' },
+    );
+    Composite.add(this.world, [ground, leftWall, rightWall]);
+    this.ground = ground;
+  }
+
+  /** The crane arm and the wrecking ball hanging from it on a chain. */
+  _buildCrane() {
+    const pivot = YARD.cranePivot;
+    this.ball = Bodies.circle(
+      pivot.x, pivot.y + YARD.chainLen, YARD.ballR,
+      { density: 0.012, friction: 0.4, restitution: 0.15, label: 'ball' },
+    );
+    this.chain = Constraint.create({
+      pointA: { x: pivot.x, y: pivot.y },
+      bodyB: this.ball, pointB: { x: 0, y: 0 },
+      stiffness: 1, length: YARD.chainLen,
+    });
+    // Park the ball up and out of the way until the test starts.
+    Body.setPosition(this.ball, { x: pivot.x - 40, y: pivot.y + YARD.chainLen - 120 });
+    Body.setStatic(this.ball, true);
+    Composite.add(this.world, [this.ball, this.chain]);
+  }
+
+  // ---- collisions --------------------------------------------------------
+
+  _wireCollisions() {
+    Events.on(this.engine, 'collisionStart', (ev) => {
+      for (const pair of ev.pairs) {
+        const a = pair.bodyA;
+        const b = pair.bodyB;
+        const rel = Math.hypot(a.velocity.x - b.velocity.x, a.velocity.y - b.velocity.y);
+        const labels = [a.label, b.label];
+        const isBallHit = labels.includes('ball') && (labels.some((l) => l.startsWith('part:')));
+        if (isBallHit && rel > 3) {
+          this.ballHits++;
+          this.shake = Math.min(14, this.shake + rel * 0.9);
+          this.sfx.thud(rel / 14);
+          this._burst((a.label === 'ball' ? b : a).position, '#ffc93d', 10, 3);
+          this.onEvent('hit', `Wrecking ball smashed into the tower (hit #${this.ballHits})`);
+        } else if (rel > 6 && (labels.some((l) => l.startsWith('part:')))) {
+          // A hard part-on-part or part-on-ground crash.
+          this.shake = Math.min(10, this.shake + rel * 0.35);
+          this.sfx.crash(rel / 16);
+          const body = a.label.startsWith('part:') ? a : b;
+          this._burst(body.position, '#d8c9a8', 6, 2);
+        }
+        // A bomb goes off on a hard knock.
+        for (const body of [a, b]) {
+          if (body.label === 'part:bomb' && rel > 4.5 && !body.plugin.exploded) {
+            this.explodeBomb(body);
+          }
+        }
+      }
+    });
+  }
+
+  // ---- player actions ----------------------------------------------------
+
+  placePart(part) {
+    addPart(this.world, part);
+    this.parts.push(part);
+    this.sfx.place();
+    this.onEvent('place', `${part.label} placed (${this.parts.length}/${BUDGET})`);
+    return part;
+  }
+
+  removePartAt(x, y) {
+    // Find the topmost player part whose body contains the point.
+    for (let i = this.parts.length - 1; i >= 0; i--) {
+      const part = this.parts[i];
+      for (const body of part.bodies) {
+        if (window.Matter.Bounds.contains(body.bounds, { x, y }) &&
+            window.Matter.Vertices.contains(body.vertices, { x, y })) {
+          removePart(this.world, part);
+          this.parts.splice(i, 1);
+          this.sfx.remove();
+          this.onEvent('remove', `${part.label} removed`);
+          return part;
+        }
+      }
+    }
+    return null;
+  }
+
+  clearAll() {
+    for (const part of [...this.parts]) removePart(this.world, part);
+    this.parts = [];
+    this.particles = [];
+    this.starReached = false;
+    this.starFlash = 0;
+    this.ballHits = 0;
+    this.bombsUsed = 0;
+    this.collapses = 0;
+    this.maxHeightM = 0;
+    this.testTime = 0;
+    this.testing = false;
+    this.launched = false;
+    this._parkBall();
+  }
+
+  _parkBall() {
+    const pivot = YARD.cranePivot;
+    Body.setStatic(this.ball, true);
+    Body.setPosition(this.ball, { x: pivot.x - 40, y: pivot.y + YARD.chainLen - 120 });
+    Body.setVelocity(this.ball, { x: 0, y: 0 });
+    Body.setAngularVelocity(this.ball, 0);
+  }
+
+  /** Start the test: the ball swings in and the ground shakes. */
+  startTest() {
+    if (this.testing || this.parts.length === 0) return false;
+    this.testing = true;
+    this.testTime = 0;
+    this.settledT = 0;
+    this.quakeT = TEST.quakeSeconds;
+    Body.setStatic(this.ball, false);
+    // Swing the ball toward the tower: up and to the left, hard.
+    Body.setPosition(this.ball, { x: YARD.cranePivot.x + 150, y: YARD.cranePivot.y + 60 });
+    Body.setVelocity(this.ball, { x: -16, y: 2 });
+    this.sfx.whoosh();
+    this.onEvent('test', 'TEST started — the wrecking ball swings in!');
+    return true;
+  }
+
+  /** Give a wheeled build a shove to the right (LAUNCH). */
+  launch() {
+    if (!this.testing) return false;
+    this.launched = true;
+    for (const part of this.parts) {
+      for (const body of part.bodies) {
+        if (body.isStatic) continue;
+        Body.applyForce(body, body.position, { x: 0.02 * body.mass, y: -0.004 * body.mass });
+      }
+    }
+    this.onEvent('launch', 'LAUNCH! The build gets a shove');
+    return true;
+  }
+
+  /** Blow a bomb up: radial force, sparks, smoke, and the log. */
+  explodeBomb(body) {
+    if (body.plugin.exploded) return;
+    body.plugin.exploded = true;
+    this.bombsUsed++;
+    const pos = { x: body.position.x, y: body.position.y };
+    const R = 190;
+    for (const other of Composite.allBodies(this.world)) {
+      if (other === body || other.isStatic) continue;
+      const dx = other.position.x - pos.x;
+      const dy = other.position.y - pos.y;
+      const d = Math.hypot(dx, dy);
+      if (d < R && d > 1) {
+        const f = (1 - d / R) * 0.045 * other.mass;
+        Body.applyForce(other, other.position, { x: (dx / d) * f, y: (dy / d) * f - 0.01 * other.mass });
+      }
+    }
+    this._burst(pos, '#ff7a3d', 26, 5);
+    this._burst(pos, '#3a3a3a', 14, 3);
+    this._burst(pos, '#ffe45c', 12, 4);
+    this.shake = Math.min(16, this.shake + 9);
+    this.sfx.boom();
+    this.onEvent('bomb', 'BOOM! A bomb went off');
+    Composite.remove(this.world, body);
+    // Drop the bomb from the player's part list (it is gone now).
+    const idx = this.parts.findIndex((p) => p.bodies.includes(body));
+    if (idx >= 0) this.parts.splice(idx, 1);
+  }
+
+  // ---- particles ---------------------------------------------------------
+
+  _burst(pos, color, count, speed) {
+    for (let i = 0; i < count; i++) {
+      const a = this.rand() * Math.PI * 2;
+      const v = (0.5 + this.rand()) * speed;
+      this.particles.push({
+        x: pos.x, y: pos.y,
+        vx: Math.cos(a) * v, vy: Math.sin(a) * v - 1,
+        life: 0, maxLife: 0.5 + this.rand() * 0.5,
+        color, size: 2 + this.rand() * 3.5, grav: 0.25,
+      });
+    }
+  }
+
+  // ---- per-step update ---------------------------------------------------
+
+  step(dt) {
+    this.time += dt;
+    // Balloons pull upward: a gentle lift, a little stronger than gravity.
+    for (const part of this.parts) {
+      if (part.kind !== 'balloon') continue;
+      for (const body of part.bodies) {
+        Body.applyForce(body, body.position, { x: 0, y: -0.0016 * body.mass });
+      }
+    }
+    // Earthquake: small random horizontal nudges while the quake lasts.
+    if (this.quakeT > 0) {
+      this.quakeT -= dt;
+      this.shake = Math.max(this.shake, 3);
+      for (const part of this.parts) {
+        const body = mainBody(part);
+        if (body.isStatic) continue;
+        Body.applyForce(body, body.position, {
+          x: (this.rand() - 0.5) * 0.004 * body.mass,
+          y: 0,
+        });
+      }
+    }
+    Engine.update(this.engine, dt * 1000);
+    // Particles.
+    for (let i = this.particles.length - 1; i >= 0; i--) {
+      const p = this.particles[i];
+      p.life += dt;
+      p.x += p.vx;
+      p.y += p.vy;
+      p.vy += p.grav;
+      if (p.life >= p.maxLife) this.particles.splice(i, 1);
+    }
+    // Clouds drift; dust drifts.
+    for (const c of this.clouds) {
+      c.x += c.speed * dt;
+      if (c.x > FIELD.width + 120) c.x = -120;
+    }
+    for (const d of this.dust) {
+      d.y -= d.drift * dt * 0.2;
+      if (d.y < LAYOUT.play.y + 10) d.y = YARD.groundY - 4;
+    }
+    if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 22);
+    if (this.starFlash > 0) this.starFlash -= dt;
+    // Height: the highest player part, measured from the ground.
+    let top = YARD.groundY;
+    for (const part of this.parts) {
+      for (const body of part.bodies) {
+        top = Math.min(top, body.bounds.min.y);
+      }
+    }
+    const heightM = Math.max(0, (YARD.groundY - top) / PX_PER_M);
+    if (heightM > this.maxHeightM) this.maxHeightM = heightM;
+    // Star: reached when any player part comes within the star's glow.
+    if (!this.starReached) {
+      const s = YARD.star;
+      for (const part of this.parts) {
+        const body = mainBody(part);
+        if (Math.hypot(body.position.x - s.x, body.position.y - s.y) < s.r + 46) {
+          this.starReached = true;
+          this.starFlash = 1.2;
+          this.onEvent('star', 'STAR REACHED! The tower touched the star');
+          this.sfx.fanfare();
+          break;
+        }
+      }
+    }
+    // Test bookkeeping: settle detection and the end of the test.
+    if (this.testing) {
+      this.testTime += dt;
+      let speedSum = 0;
+      let n = 0;
+      for (const part of this.parts) {
+        for (const body of part.bodies) {
+          speedSum += Math.hypot(body.velocity.x, body.velocity.y);
+          n++;
+        }
+      }
+      const mean = n ? speedSum / n : 0;
+      if (mean < TEST.settleSpeed && this.testTime > TEST.minSeconds) {
+        this.settledT += dt;
+      } else {
+        this.settledT = 0;
+      }
+    }
+  }
+
+  /** True when the test has run its course (time out or settled). */
+  testDone() {
+    if (!this.testing) return false;
+    return this.testTime >= TEST.maxSeconds || this.settledT >= TEST.settleSeconds;
+  }
+
+  /** Parts that moved far from where they were placed, or fell over. */
+  collapsedParts() {
+    let count = 0;
+    for (const part of this.parts) {
+      const body = mainBody(part);
+      const moved = Math.hypot(body.position.x - part.birth.x, body.position.y - part.birth.y);
+      const tipped = Math.abs(((body.angle - part.birth.angle + Math.PI) % (2 * Math.PI)) - Math.PI);
+      if (moved > 90 || tipped > 1.1) count++;
+    }
+    return count;
+  }
+
+  /** Parts still close to their birth pose: the "intact" count. */
+  intactParts() {
+    let count = 0;
+    for (const part of this.parts) {
+      const body = mainBody(part);
+      const moved = Math.hypot(body.position.x - part.birth.x, body.position.y - part.birth.y);
+      const tipped = Math.abs(((body.angle - part.birth.angle + Math.PI) % (2 * Math.PI)) - Math.PI);
+      if (moved <= 90 && tipped <= 1.1) count++;
+    }
+    return count;
+  }
+
+  /** The run's score: height + intact parts + star + survival. */
+  computeScore() {
+    const heightScore = Math.round(this.maxHeightM * SCORE.perMetre);
+    const intact = this.intactParts();
+    const intactScore = intact * SCORE.perIntactPart;
+    const starScore = this.starReached ? SCORE.starBonus : 0;
+    const surviveScore = this.testing && this.collapsedParts() <= this.parts.length / 2 ? SCORE.surviveBonus : 0;
+    return {
+      total: heightScore + intactScore + starScore + surviveScore,
+      heightScore, intact, intactScore, starScore, surviveScore,
+    };
+  }
+
+  /** Did the tower survive: at least half the parts intact and still tall? */
+  survived() {
+    return this.parts.length > 0 && this.intactParts() >= Math.ceil(this.parts.length / 2);
+  }
+}
