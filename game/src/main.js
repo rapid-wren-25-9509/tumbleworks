@@ -278,7 +278,8 @@ class Game {
       this.tip = TIPS[this.tipIdx];
     }
     if (this.screen === 'title' || this.screen === 'build' || this.screen === 'test') {
-      this.world.step(STEP);
+      // dt is STEP normally, STEP * timeScale in slow-mo: the world itself runs slower.
+      this.world.step(dt);
     }
     // Drag to place, one part every 0.15 s while the pointer is held.
     if (this.screen === 'build' && this.input.mouse.down && !this.input.deleteMode) {
