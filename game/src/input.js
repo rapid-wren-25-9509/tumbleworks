@@ -2,12 +2,12 @@
 // ghost preview, rotation, deletion, and the hotkeys. This module owns the
 // input state; main.js owns what the game does with it.
 
-import { LAYOUT, PARTS, PART_ORDER, BUDGET } from './config.js';
+import { LAYOUT, PARTS, PART_ORDER, BUDGET, SCENES, MODES } from './config.js';
 
-/** The toolbar buttons, laid out in the toolbar strip. */
-export function toolbarButtons() {
+/** The toolbar buttons, laid out in the toolbar strip. In BRIDGE mode the TEST button is LAUNCH. */
+export function toolbarButtons(mode = 'tower') {
   const bar = LAYOUT.toolbar;
-  const n = PART_ORDER.length + 3; // 6 parts + rotate + delete + TEST
+  const n = PART_ORDER.length + 3; // 6 parts + rotate + delete + TEST/LAUNCH
   const w = Math.min(86, (bar.w - 16) / n);
   const buttons = [];
   PART_ORDER.forEach((kind, i) => {
@@ -21,7 +21,7 @@ export function toolbarButtons() {
   buttons.push({ id: 'rotate', label: 'ROTATE', sub: 'R · 45°', key: 'r', x: after, y: bar.y + 5, w, h: 38 });
   buttons.push({ id: 'delete', label: 'DELETE', sub: 'right-click', key: 'd', x: after + w + 4, y: bar.y + 5, w, h: 38 });
   buttons.push({
-    id: 'test', label: '▶ TEST', sub: 'Space', key: ' ',
+    id: 'test', label: mode === 'bridge' ? '▶ LAUNCH' : '▶ TEST', sub: 'Space', key: ' ',
     x: after + 2 * (w + 4), y: bar.y + 5, w, h: 38,
   });
   return buttons;
@@ -33,10 +33,41 @@ export function launchButton() {
   return { x: bar.x + bar.w - 108, y: bar.y + 5, w: 100, h: 38 };
 }
 
+/** The mode tabs in the top bar: TOWER / BRIDGE. */
+export function topBarButtons() {
+  const tabs = [];
+  const ids = ['tower', 'bridge'];
+  ids.forEach((id, i) => {
+    tabs.push({
+      id: `mode:${id}`, mode: id, label: MODES[id].name,
+      x: 720 + i * 94, y: 8, w: 86, h: 32,
+    });
+  });
+  return tabs;
+}
+
+/** The scene preset buttons in the left column's SCENE panel (2x2). */
+export function sceneButtons() {
+  const panel = LAYOUT.scene;
+  const buttons = [];
+  SCENES.forEach((scene, i) => {
+    const col = i % 2;
+    const row = Math.floor(i / 2);
+    buttons.push({
+      id: `scene:${scene.id}`, scene: scene.id, label: scene.label,
+      x: panel.x + 10 + col * 73, y: panel.y + 30 + row * 40, w: 67, h: 34,
+    });
+  });
+  return buttons;
+}
+
 /** The big buttons on the title and result screens (logical coords). */
 export function screenButtons(screen) {
   if (screen === 'title') {
-    return [{ id: 'start', label: 'START BUILDING', x: 490, y: 500, w: 300, h: 56 }];
+    return [
+      { id: 'tower', label: '🗼 TOWER', x: 400, y: 500, w: 220, h: 56 },
+      { id: 'bridge', label: '🌉 BRIDGE', x: 660, y: 500, w: 220, h: 56 },
+    ];
   }
   if (screen === 'result') {
     return [

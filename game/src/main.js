@@ -2,14 +2,14 @@
 // the loop, clicks and keys, scoring and the test hooks the screenshots and
 // the self-test use. The physics lives in world.js, the drawing in render.js.
 
-import { FIELD, STEP, LAYOUT, PART_ORDER, BUDGET, TIPS, BEST_KEY } from './config.js';
+import { FIELD, STEP, LAYOUT, PART_ORDER, BUDGET, TIPS, BEST_KEY, SLOWMO, WIND } from './config.js';
 import { World } from './world.js';
 import { createPart } from './parts.js';
 import { Renderer } from './render.js';
-import { Input, toolbarButtons, screenButtons, launchButton } from './input.js';
+import { Input, toolbarButtons, screenButtons, launchButton, topBarButtons, sceneButtons } from './input.js';
 import { SoundFX } from './audio.js';
 import { buildResult } from './results.js';
-import { setupShot, runSelfTest, buildDemoTower } from './shots.js';
+import { setupShot, runSelfTest, buildDemoTower, applyPreset } from './shots.js';
 
 class Game {
   constructor(canvas) {
@@ -19,6 +19,9 @@ class Game {
     this.renderer = new Renderer(canvas);
     this.input = new Input(canvas, this);
     this.screen = 'title';
+    this.mode = 'tower';
+    this.slowmo = false;
+    this.timeScale = 1; // 1 normally, SLOWMO while slow-mo is on
     this.runLog = [];
     this.result = null;
     this.frozen = false;
@@ -58,13 +61,42 @@ class Game {
 
   // ---- screens -------------------------------------------------------------
 
-  startGame() {
-    this.world.clearAll();
+  /** Switch mode (TOWER / BRIDGE): rebuilds the yard and clears the run. */
+  setMode(mode) {
+    if (mode !== 'tower' && mode !== 'bridge') return;
+    if (this.mode === mode && this.screen === 'build') return;
+    this.mode = mode;
+    this.world.setMode(mode);
     this.runLog = [];
     this.result = null;
     this.screen = 'build';
-    this.log('start', 'Build started — reach the star, then survive the ball.');
+    this.log('start', mode === 'bridge'
+      ? 'BRIDGE mode — span the gap, then LAUNCH the cart to the flag.'
+      : 'TOWER mode — build to the star, then survive the ball.');
     this.sfx.click();
+  }
+
+  /** Slow-mo: the world runs at SLOWMO speed while on. */
+  setSlowmo(on) {
+    this.slowmo = !!on;
+    this.timeScale = this.slowmo ? SLOWMO : 1;
+    this.log('slowmo', this.slowmo ? 'Slow-mo ON — time crawls.' : 'Slow-mo off — full speed.');
+  }
+
+  /** Cycle the wind: 0 → +2 → −2 → 0 m/s. */
+  cycleWind() {
+    const idx = WIND.cycle.indexOf(this.world.wind);
+    this.world.wind = WIND.cycle[(idx + 1) % WIND.cycle.length];
+    const w = this.world.wind;
+    this.log('wind', w === 0 ? 'Wind calm.' : `Wind ${w > 0 ? '→' : '←'} ${Math.abs(w)} m/s.`);
+    this.sfx.click();
+  }
+
+  startGame(mode = 'tower') {
+    this.setMode(mode);
+    this.log('start', mode === 'bridge'
+      ? 'Build started — bridge the gap, then LAUNCH the cart.'
+      : 'Build started — reach the star, then survive the ball.');
   }
 
   rebuild() {
@@ -77,14 +109,17 @@ class Game {
 
   toMenu() {
     this.world.clearAll();
-    this.runLog = [];
-    this.result = null;
+    this.setMode('tower');
     buildDemoTower(this);
     this.screen = 'title';
   }
 
   startTest() {
     if (this.screen !== 'build') return;
+    if (this.mode === 'bridge') {
+      if (this.world.startBridge()) this.screen = 'test';
+      return;
+    }
     if (this.world.startTest()) this.screen = 'test';
   }
 
@@ -133,7 +168,7 @@ class Game {
   click(x, y) {
     if (this.screen === 'title') {
       for (const b of screenButtons('title')) {
-        if (this._hit(b, x, y)) this.startGame();
+        if (this._hit(b, x, y)) this.startGame(b.id);
       }
       return;
     }
@@ -146,8 +181,24 @@ class Game {
       }
       return;
     }
-    // Build / test: toolbar first.
-    for (const b of toolbarButtons()) {
+    // Build / test: mode tabs first, then scene presets.
+    if (this.screen === 'build') {
+      for (const b of topBarButtons()) {
+        if (this._hit(b, x, y)) {
+          this.setMode(b.mode);
+          return;
+        }
+      }
+      for (const b of sceneButtons()) {
+        if (this._hit(b, x, y)) {
+          applyPreset(this, b.scene);
+          this.sfx.click();
+          return;
+        }
+      }
+    }
+    // Toolbar.
+    for (const b of toolbarButtons(this.mode)) {
       if (!this._hit(b, x, y)) continue;
       if (b.id === 'test') { this.startTest(); return; }
       if (b.id === 'rotate') {
@@ -167,7 +218,7 @@ class Game {
         return;
       }
     }
-    if (this.world.testing && this._hit(launchButton(), x, y)) {
+    if (this.mode === 'tower' && this.world.testing && this._hit(launchButton(), x, y)) {
       this.world.launch();
       return;
     }
@@ -182,7 +233,9 @@ class Game {
       return;
     }
     if (this.screen === 'title') {
-      if (k === ' ' || k === 'Enter') this.startGame();
+      if (k === ' ' || k === 'Enter') this.startGame('tower');
+      if (k === '1') this.startGame('tower');
+      if (k === '2') this.startGame('bridge');
       return;
     }
     if (this.screen === 'result') {
@@ -200,6 +253,10 @@ class Game {
       this.input.deleteMode = !this.input.deleteMode;
       return;
     }
+    if (k === 's' || k === 'S') { this.setSlowmo(!this.slowmo); return; }
+    if (k === 'w' || k === 'W') { this.cycleWind(); return; }
+    if (k === 't' || k === 'T') { this.setMode('tower'); return; }
+    if (k === 'b' || k === 'B') { this.setMode('bridge'); return; }
     if (k === 'Escape') { this.toMenu(); return; }
     if (k >= '1' && k <= '6') {
       const kind = PART_ORDER[Number(k) - 1];
@@ -243,7 +300,8 @@ class Game {
       this.acc += dt;
       let n = 0;
       while (this.acc >= STEP && n < 5) {
-        this._step(STEP);
+        // Slow-mo scales the world's step: the simulation runs slower.
+        this._step(STEP * this.timeScale);
         this.acc -= STEP;
         n++;
       }
@@ -283,6 +341,10 @@ window.__tumble = {
   startTest: () => game.startTest(),
   step: (n) => { for (let i = 0; i < n; i++) game.world.step(STEP); },
   result: () => game.result,
+  setMode: (m) => game.setMode(m),
+  preset: (name) => applyPreset(game, name),
+  setWind: (v) => { game.world.wind = v; },
+  setSlowmo: (on) => game.setSlowmo(on),
 };
 
 const params = new URLSearchParams(location.search);
