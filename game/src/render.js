@@ -3,8 +3,8 @@
 // Everything is drawn on one canvas in the fixed 1280x720 logical space, so
 // a screenshot is exactly what the player sees.
 
-import { FIELD, LAYOUT, YARD, PARTS, PART_ORDER, GOALS, BUDGET, SCORE, PALETTE, FONT } from './config.js';
-import { toolbarButtons, screenButtons } from './input.js';
+import { FIELD, LAYOUT, YARD, BRIDGE, PARTS, PART_ORDER, GOALS_TOWER, GOALS_BRIDGE, BUDGET, SCORE, PALETTE, FONT } from './config.js';
+import { toolbarButtons, screenButtons, topBarButtons, sceneButtons } from './input.js';
 import { GRADE_STYLE } from './results.js';
 import { PX_PER_M } from './world.js';
 
@@ -29,8 +29,10 @@ export class Renderer {
     this._drawSky(game);
     this._drawYard(game);
     this._drawCrane(game);
-    this._drawStar(game);
+    if (game.mode === 'tower') this._drawStar(game);
+    if (game.mode === 'bridge') this._drawFlag(game);
     this._drawParts(game);
+    if (game.mode === 'bridge') this._drawCart(game);
     this._drawBall(game);
     this._drawParticles(game);
     if (game.screen === 'build' || game.screen === 'test') this._drawGhost(game);
@@ -94,29 +96,56 @@ export class Renderer {
   _drawYard(game) {
     const ctx = this.ctx;
     const p = LAYOUT.play;
+    const w = game.world;
     // Playfield frame.
     ctx.fillStyle = 'rgba(20, 24, 34, 0.18)';
     ctx.fillRect(p.x, p.y, p.w, p.h);
     ctx.strokeStyle = 'rgba(20, 24, 34, 0.35)';
     ctx.lineWidth = 2;
     ctx.strokeRect(p.x, p.y, p.w, p.h);
-    // Ground slab with a hazard-striped top edge.
-    ctx.fillStyle = PALETTE.ground;
-    ctx.fillRect(p.x, YARD.groundY, p.w, YARD.groundH);
-    ctx.fillStyle = PALETTE.groundTop;
-    ctx.fillRect(p.x, YARD.groundY, p.w, 6);
+    // Dirt under the yard.
     ctx.fillStyle = PALETTE.dirt;
     ctx.fillRect(p.x, YARD.groundY + YARD.groundH, p.w, 720 - YARD.groundY - YARD.groundH - 64);
-    // Hazard stripes along the ground's front edge.
-    for (let x = p.x; x < p.x + p.w; x += 28) {
-      ctx.fillStyle = (Math.floor((x - p.x) / 28) % 2 === 0) ? PALETTE.hazard : '#20242e';
+    // The chasm (BRIDGE): a dark pit between the two banks.
+    if (game.mode === 'bridge') {
+      const gx0 = BRIDGE.gapLeft;
+      const gx1 = BRIDGE.gapRight;
+      ctx.fillStyle = '#241a12';
+      ctx.fillRect(gx0, YARD.groundY, gx1 - gx0, 720 - YARD.groundY - 64);
+      ctx.fillStyle = '#120c07';
       ctx.beginPath();
-      ctx.moveTo(x, YARD.groundY + YARD.groundH);
-      ctx.lineTo(x + 14, YARD.groundY + YARD.groundH);
-      ctx.lineTo(x + 28, YARD.groundY + YARD.groundH + 12);
-      ctx.lineTo(x + 14, YARD.groundY + YARD.groundH + 12);
+      ctx.moveTo(gx0, YARD.groundY);
+      ctx.lineTo(gx0 + 18, YARD.groundY + 26);
+      ctx.lineTo(gx0 + 6, YARD.groundY + 52);
+      ctx.lineTo(gx0 + 22, YARD.groundY + 76);
+      ctx.lineTo(gx1 - 22, YARD.groundY + 76);
+      ctx.lineTo(gx1 - 6, YARD.groundY + 52);
+      ctx.lineTo(gx1 - 18, YARD.groundY + 26);
+      ctx.lineTo(gx1, YARD.groundY);
       ctx.closePath();
       ctx.fill();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+      ctx.font = 'bold 11px ' + FONT;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('⚠ THE GAP — 12 m', (gx0 + gx1) / 2, YARD.groundY + 42);
+    }
+    // Ground slabs, one per slab the world built, with hazard stripes.
+    for (const slab of w.groundSlabs) {
+      ctx.fillStyle = PALETTE.ground;
+      ctx.fillRect(slab.x, YARD.groundY, slab.w, YARD.groundH);
+      ctx.fillStyle = PALETTE.groundTop;
+      ctx.fillRect(slab.x, YARD.groundY, slab.w, 6);
+      for (let x = slab.x; x < slab.x + slab.w; x += 28) {
+        ctx.fillStyle = (Math.floor((x - slab.x) / 28) % 2 === 0) ? PALETTE.hazard : '#20242e';
+        ctx.beginPath();
+        ctx.moveTo(x, YARD.groundY + YARD.groundH);
+        ctx.lineTo(x + 14, YARD.groundY + YARD.groundH);
+        ctx.lineTo(x + 28, YARD.groundY + YARD.groundH + 12);
+        ctx.lineTo(x + 14, YARD.groundY + YARD.groundH + 12);
+        ctx.closePath();
+        ctx.fill();
+      }
     }
     // Height ruler on the playfield's left edge: 5 m, 10 m, 15 m, 20 m.
     ctx.font = 'bold 11px ' + FONT;
@@ -132,9 +161,25 @@ export class Renderer {
       ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
       ctx.fillText(`${m} m`, p.x + 18, y);
     }
-    // Star height marker.
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
-    ctx.fillText('★ 23 m', p.x + 18, YARD.star.y);
+    // Star height marker (TOWER only).
+    if (game.mode === 'tower') {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+      ctx.fillText('★ 23 m', p.x + 18, YARD.star.y);
+    }
+    // Wind streaks: thin lines blowing across the sky while the wind blows.
+    if (w.wind !== 0) {
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+      ctx.lineWidth = 2;
+      const dir = Math.sign(w.wind);
+      for (let i = 0; i < 8; i++) {
+        const sx = ((w.time * 90 * dir + i * 173) % 1100 + 1100) % 1100 + 90;
+        const sy = 90 + i * 42;
+        ctx.beginPath();
+        ctx.moveTo(sx, sy);
+        ctx.lineTo(sx + 34 * dir, sy);
+        ctx.stroke();
+      }
+    }
   }
 
   _drawCrane(game) {
@@ -206,6 +251,87 @@ export class Renderer {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#5c3d00';
     ctx.fillText('STAR', s.x, s.y + s.r + 16);
+  }
+
+  /** The flag on the far bank (BRIDGE mode): pole, waving flag, label. */
+  _drawFlag(game) {
+    const ctx = this.ctx;
+    const f = BRIDGE.flag;
+    const w = game.world;
+    const wave = Math.sin(w.time * 5) * 4;
+    // Pole.
+    ctx.fillStyle = '#5c3d00';
+    ctx.fillRect(f.x - 2, YARD.groundY - 72, 4, 72);
+    // Flag: green when reached, red before.
+    ctx.fillStyle = w.flagReached ? '#7ddc5f' : '#e5534b';
+    ctx.beginPath();
+    ctx.moveTo(f.x + 2, YARD.groundY - 72);
+    ctx.lineTo(f.x + 44, YARD.groundY - 62 + wave);
+    ctx.lineTo(f.x + 2, YARD.groundY - 50);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#7d1f1a';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    // Glow when reached.
+    if (w.flagReached) {
+      ctx.fillStyle = 'rgba(125, 220, 95, 0.25)';
+      ctx.beginPath();
+      ctx.arc(f.x, YARD.groundY - 60, 34, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.font = 'bold 13px ' + FONT;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#5c3d00';
+    ctx.fillText('FLAG', f.x + 22, YARD.groundY - 84);
+  }
+
+  /** The bridge cart: a bed on two wheels, drawn like the parts. */
+  _drawCart(game) {
+    const ctx = this.ctx;
+    const cart = game.world.cart;
+    if (!cart) return;
+    for (const body of cart.bodies) {
+      const isWheel = body.circleRadius === 20;
+      ctx.save();
+      ctx.translate(body.position.x, body.position.y);
+      ctx.rotate(body.angle);
+      if (isWheel) {
+        ctx.fillStyle = '#3d3d46';
+        ctx.beginPath();
+        ctx.arc(0, 0, 20, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#15151a';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        ctx.fillStyle = '#c8ccd4';
+        ctx.beginPath();
+        ctx.arc(0, 0, 8, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#8a8f98';
+        ctx.lineWidth = 2;
+        for (let i = 0; i < 4; i++) {
+          const a = (i * Math.PI) / 2;
+          ctx.beginPath();
+          ctx.moveTo(Math.cos(a) * 8, Math.sin(a) * 8);
+          ctx.lineTo(Math.cos(a) * 18, Math.sin(a) * 18);
+          ctx.stroke();
+        }
+      } else {
+        // Bed: a yellow cart bed with a hazard stripe.
+        ctx.fillStyle = '#ffc93d';
+        ctx.beginPath();
+        ctx.roundRect(-60, -8, 120, 16, 4);
+        ctx.fill();
+        ctx.strokeStyle = '#8a5a1d';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = '#20242e';
+        ctx.fillRect(-60, -2, 120, 4);
+      }
+      ctx.restore();
+    }
   }
 
   // ---- parts and ball ------------------------------------------------------
@@ -491,7 +617,7 @@ export class Renderer {
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
     ctx.fillText('🏗 TUMBLEWORKS', 14, 25);
-    // Centre stats: score, height, parts, test status.
+    // Centre stats: score, height/cart distance, parts, goal status.
     const score = w.computeScore();
     ctx.font = 'bold 15px ' + FONT;
     ctx.fillStyle = PALETTE.text;
@@ -499,15 +625,38 @@ export class Renderer {
     ctx.fillText(`SCORE  ${score.total}`, 430, 18);
     ctx.fillStyle = PALETTE.muted;
     ctx.font = '12px ' + FONT;
-    ctx.fillText(`HEIGHT  ${w.maxHeightM.toFixed(1)} m`, 430, 36);
+    if (game.mode === 'bridge') {
+      ctx.fillText(`CART  ${w.cartDistanceM().toFixed(1)} m`, 430, 36);
+    } else {
+      ctx.fillText(`HEIGHT  ${w.maxHeightM.toFixed(1)} m`, 430, 36);
+    }
     ctx.fillStyle = PALETTE.text;
     ctx.font = 'bold 15px ' + FONT;
     ctx.fillText(`PARTS  ${w.parts.length}/${BUDGET}`, 640, 18);
     ctx.fillStyle = PALETTE.muted;
     ctx.font = '12px ' + FONT;
-    ctx.fillText(w.starReached ? '★ STAR REACHED' : '★ star at 23 m', 640, 36);
+    if (game.mode === 'bridge') {
+      ctx.fillText(w.flagReached ? '⚑ FLAG REACHED' : '⚑ flag at 32 m', 640, 36);
+    } else {
+      ctx.fillText(w.starReached ? '★ STAR REACHED' : '★ star at 23 m', 640, 36);
+    }
+    // Mode tabs: TOWER / BRIDGE.
+    for (const b of topBarButtons()) {
+      const active = game.mode === b.mode;
+      ctx.fillStyle = active ? PALETTE.accent : 'rgba(255,255,255,0.08)';
+      ctx.beginPath();
+      ctx.roundRect(b.x, b.y, b.w, b.h, 6);
+      ctx.fill();
+      ctx.strokeStyle = active ? PALETTE.accent : 'rgba(255,255,255,0.18)';
+      ctx.lineWidth = active ? 2 : 1;
+      ctx.stroke();
+      ctx.fillStyle = active ? '#241a00' : PALETTE.muted;
+      ctx.font = 'bold 12px ' + FONT;
+      ctx.textAlign = 'center';
+      ctx.fillText(b.label, b.x + b.w / 2, b.y + 17);
+    }
     // Right: mode + best.
-    const mode = game.screen === 'test' ? 'TESTING…' : 'BUILD';
+    const mode = game.screen === 'test' ? (game.mode === 'bridge' ? 'CROSSING…' : 'TESTING…') : 'BUILD';
     ctx.fillStyle = game.screen === 'test' ? PALETTE.red : PALETTE.green;
     ctx.font = 'bold 15px ' + FONT;
     ctx.textAlign = 'right';
@@ -526,7 +675,11 @@ export class Renderer {
       case 'star': return w.starReached;
       case 'survive': return game.screen === 'test' && w.survived();
       case 'intact10': return w.intactParts() >= 10;
+      case 'intact8': return w.intactParts() >= 8;
       case 'height': return w.maxHeightM >= 8;
+      case 'flag': return w.flagReached;
+      case 'cross': return w.cartCrossed;
+      case 'span': return w.bridgeSpanM() >= 10;
       case 'wheels': return w.parts.some((p) => p.kind === 'wheel');
       case 'bomb': return w.bombsUsed > 0;
       default: return false;
@@ -536,10 +689,11 @@ export class Renderer {
   _drawGoals(game) {
     const ctx = this.ctx;
     const p = LAYOUT.goals;
+    const goals = game.mode === 'bridge' ? GOALS_BRIDGE : GOALS_TOWER;
     this._panel(p.x, p.y, p.w, 250, '☑ GOALS');
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    GOALS.forEach((goal, i) => {
+    goals.forEach((goal, i) => {
       const y = p.y + 48 + i * 34;
       const done = this._goalDone(game, goal);
       ctx.fillStyle = done ? PALETTE.green : 'rgba(255,255,255,0.16)';
@@ -559,30 +713,48 @@ export class Renderer {
       ctx.fillText(goal.hint, p.x + 34, y + 11);
     });
     // How-to, under the goals.
-    this._panel(p.x, p.y + 262, p.w, 338, '❓ HOW TO PLAY');
+    const h = LAYOUT.howto;
+    this._panel(h.x, h.y, h.w, h.h, '❓ HOW TO PLAY');
     const lines = [
       '1. Pick a part below,',
       '   click the yard.',
       '2. R rotates.',
       '   Right-click removes.',
-      '3. Build a tower to',
-      '   the STAR at the top.',
-      '4. Press TEST (Space):',
-      '   the ball swings in.',
-      '5. Survive it. Score',
-      '   = height + parts',
-      '   + star bonus.',
-      '',
-      'Wheels roll: build a',
-      'cart, then LAUNCH it.',
-      'Balloons lift.',
-      'Bombs boom on impact.',
+      '3. TOWER: reach the',
+      '   STAR, then TEST.',
+      '   BRIDGE: build over',
+      '   the gap, LAUNCH.',
+      '4. S slow-mo, W wind.',
+      '   Space test, L launch.',
     ];
     ctx.fillStyle = PALETTE.text;
     ctx.font = '12px ' + FONT;
     lines.forEach((line, i) => {
-      ctx.fillText(line, p.x + 10, p.y + 300 + i * 19);
+      ctx.fillText(line, h.x + 10, h.y + 38 + i * 17);
     });
+    // Scene presets, under the how-to.
+    this._drawScene(game);
+  }
+
+  /** The SCENE panel: one-click demo builds (Tower / Bridge / Car / Empty). */
+  _drawScene(game) {
+    const ctx = this.ctx;
+    const panel = LAYOUT.scene;
+    this._panel(panel.x, panel.y, panel.w, panel.h, '🎬 SCENE');
+    for (const b of sceneButtons()) {
+      ctx.fillStyle = 'rgba(255,255,255,0.07)';
+      ctx.beginPath();
+      ctx.roundRect(b.x, b.y, b.w, b.h, 6);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.18)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = PALETTE.text;
+      ctx.font = 'bold 11px ' + FONT;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(b.label, b.x + b.w / 2, b.y + b.h / 2 + 1);
+    }
   }
 
   _drawSide(game) {
@@ -610,20 +782,32 @@ export class Renderer {
       ctx.fillText(`× ${used}`, p.x + p.w - 10, y);
       ctx.textAlign = 'left';
     });
-    // Physics stats.
-    this._panel(p.x, p.y + 248, p.w, 150, '⚙ PHYSICS');
+    // Physics stats, plus wind and slow-mo readouts.
+    this._panel(p.x, p.y + 248, p.w, 200, '⚙ PHYSICS');
     const bodies = w.parts.reduce((n, pt) => n + pt.bodies.length, 0);
     const ballSpeed = Math.hypot(w.ball.velocity.x, w.ball.velocity.y);
-    const rows = [
+    const cartSpeed = w.cart ? Math.hypot(w.cart.bed.velocity.x, w.cart.bed.velocity.y) : 0;
+    const windText = w.wind === 0 ? 'calm' : (w.wind > 0 ? `→ ${w.wind} m/s` : `← ${Math.abs(w.wind)} m/s`);
+    const rows = game.mode === 'bridge' ? [
+      ['Bodies', `${bodies}`],
+      ['Cart speed', `${(cartSpeed * 60 / PX_PER_M).toFixed(1)} m/s`],
+      ['Cart dist', `${w.cartDistanceM().toFixed(1)} m`],
+      ['Collapsed', `${w.collapsedParts()}`],
+      ['Intact', `${w.intactParts()}/${w.parts.length}`],
+      ['Wind [W]', windText],
+      ['Slow-mo [S]', game.slowmo ? 'ON ×0.35' : 'off'],
+    ] : [
       ['Bodies', `${bodies}`],
       ['Ball speed', `${(ballSpeed * 60 / PX_PER_M).toFixed(1)} m/s`],
       ['Ball hits', `${w.ballHits}`],
       ['Collapsed', `${w.collapsedParts()}`],
       ['Intact', `${w.intactParts()}/${w.parts.length}`],
+      ['Wind [W]', windText],
+      ['Slow-mo [S]', game.slowmo ? 'ON ×0.35' : 'off'],
     ];
     ctx.font = '12px ' + FONT;
     rows.forEach(([k, v], i) => {
-      const y = p.y + 286 + i * 22;
+      const y = p.y + 286 + i * 20;
       ctx.fillStyle = PALETTE.muted;
       ctx.fillText(k, p.x + 10, y);
       ctx.fillStyle = PALETTE.text;
@@ -632,14 +816,20 @@ export class Renderer {
       ctx.textAlign = 'left';
     });
     // Test status.
-    this._panel(p.x, p.y + 410, p.w, 190, '🧪 TEST');
+    this._panel(p.x, p.y + 460, p.w, 140, '🧪 TEST');
     ctx.font = '12px ' + FONT;
-    const status = !w.testing
-      ? ['Status: BUILDING', 'Press TEST when ready.', '', 'The ball waits on', 'its crane. The quake', 'comes with it.']
-      : [`Status: TESTING ${w.testTime.toFixed(1)}s / ${9}s`, `Settle: ${w.settledT.toFixed(1)}s`, '', 'LAUNCH (L) shoves', 'a wheeled build.', 'Hold on tight.'];
+    const status = game.mode === 'bridge' ? (
+      !w.testing
+        ? ['Status: BUILDING', 'Press LAUNCH when ready.', '', 'The cart drives for', 'the FLAG. Mind the gap.']
+        : [`Status: CROSSING ${w.testTime.toFixed(1)}s / ${9}s`, `Cart: ${w.cartDistanceM().toFixed(1)} m`, '', 'Slow-mo (S) helps', 'you watch the span.']
+    ) : (
+      !w.testing
+        ? ['Status: BUILDING', 'Press TEST when ready.', '', 'The ball waits on', 'its crane. The quake', 'comes with it.']
+        : [`Status: TESTING ${w.testTime.toFixed(1)}s / ${9}s`, `Settle: ${w.settledT.toFixed(1)}s`, '', 'LAUNCH (L) shoves', 'a wheeled build.', 'Hold on tight.']
+    );
     status.forEach((line, i) => {
       ctx.fillStyle = i === 0 ? (w.testing ? PALETTE.red : PALETTE.green) : PALETTE.text;
-      ctx.fillText(line, p.x + 10, p.y + 448 + i * 20);
+      ctx.fillText(line, p.x + 10, p.y + 500 + i * 17);
     });
   }
 
@@ -655,11 +845,11 @@ export class Renderer {
     ctx.stroke();
     const input = game.input;
     const w = game.world;
-    for (const b of toolbarButtons()) {
+    for (const b of toolbarButtons(game.mode)) {
       const isPart = b.id.startsWith('part:');
       const selected = isPart && input.selected === b.kind;
       const isTest = b.id === 'test';
-      const testDisabled = isTest && (w.parts.length === 0 || w.testing);
+      const testDisabled = isTest && (w.testing || (game.mode === 'tower' && w.parts.length === 0));
       ctx.fillStyle = selected ? 'rgba(255, 201, 61, 0.25)' : 'rgba(255,255,255,0.07)';
       if (isTest) ctx.fillStyle = testDisabled ? 'rgba(255,255,255,0.08)' : '#c93d2e';
       ctx.beginPath();
@@ -684,8 +874,8 @@ export class Renderer {
       ctx.font = '10px ' + FONT;
       ctx.fillText(`[${b.key}] ${b.sub}`, b.x + b.w / 2 + (isPart ? 8 : 0), b.y + 28);
     }
-    // LAUNCH appears during the test, at the toolbar's right end.
-    if (w.testing) {
+    // LAUNCH appears during a TOWER test, at the toolbar's right end.
+    if (w.testing && game.mode === 'tower') {
       const lb = { x: bar.x + bar.w - 108, y: bar.y + 5, w: 100, h: 38 };
       ctx.fillStyle = '#2e7dc9';
       ctx.beginPath();
@@ -726,7 +916,7 @@ export class Renderer {
     ctx.fillStyle = PALETTE.muted;
     ctx.font = '11px ' + FONT;
     ctx.textAlign = 'right';
-    ctx.fillText('Click place · R rotate · Right-click delete · Space TEST · L launch · M mute', 1268, bar.y + 28);
+    ctx.fillText('Click place · R rotate · Right-click delete · Space TEST/LAUNCH · L launch · S slow-mo · W wind · M mute', 1268, bar.y + 28);
   }
 
   _drawCallouts(game) {
@@ -744,12 +934,22 @@ export class Renderer {
       ctx.fillText('★ STAR REACHED! ★', 640, 160);
       ctx.restore();
     }
+    if (w.flagFlash > 0) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, w.flagFlash);
+      ctx.font = 'bold 34px ' + FONT;
+      ctx.fillStyle = '#12300e';
+      ctx.fillText('⚑ FLAG REACHED! ⚑', 641, 161);
+      ctx.fillStyle = '#7ddc5f';
+      ctx.fillText('⚑ FLAG REACHED! ⚑', 640, 160);
+      ctx.restore();
+    }
     if (game.screen === 'test' && w.testTime < 1.2) {
       ctx.font = 'bold 30px ' + FONT;
       ctx.fillStyle = 'rgba(0,0,0,0.45)';
-      ctx.fillText('💥 TEST! HOLD ON!', 641, 301);
+      ctx.fillText(game.mode === 'bridge' ? '🚀 LAUNCH! GO, CART, GO!' : '💥 TEST! HOLD ON!', 641, 301);
       ctx.fillStyle = '#ffffff';
-      ctx.fillText('💥 TEST! HOLD ON!', 640, 300);
+      ctx.fillText(game.mode === 'bridge' ? '🚀 LAUNCH! GO, CART, GO!' : '💥 TEST! HOLD ON!', 640, 300);
     }
   }
 
@@ -779,12 +979,12 @@ export class Renderer {
     ctx.fillStyle = PALETTE.muted;
     ctx.font = '15px ' + FONT;
     ctx.fillText('A 2D physics sandbox. Stack a tower to the STAR,', 640, 254);
-    ctx.fillText('then survive the wrecking ball.', 640, 278);
+    ctx.fillText('or bridge the gap and drive the cart to the FLAG.', 640, 278);
     // How-to, three columns.
     const cols = [
       ['① BUILD', 'Pick parts, click', 'the yard to place.', 'R rotates.'],
-      ['② TEST', 'Space swings the', 'wrecking ball in.', 'Quake included.'],
-      ['③ SURVIVE', 'Height + intact', 'parts + the star', 'make your score.'],
+      ['② TEST', 'Space: ball in', 'Tower, cart in', 'Bridge. Quake too.'],
+      ['③ SCORE', 'Star, flag, height,', 'distance, intact', 'parts — all count.'],
     ];
     cols.forEach(([h, ...lines], i) => {
       const x = 400 + i * 180;
@@ -799,20 +999,21 @@ export class Renderer {
     ctx.fillStyle = PALETTE.muted;
     ctx.font = '14px ' + FONT;
     ctx.fillText(game.best > 0 ? `BEST SCORE: ${game.best}` : 'No best score yet — be the first.', 640, 432);
-    // START button.
-    const b = screenButtons('title')[0];
-    const hover = game.input.mouse.x >= b.x && game.input.mouse.x <= b.x + b.w &&
-      game.input.mouse.y >= b.y && game.input.mouse.y <= b.y + b.h;
-    ctx.fillStyle = hover ? '#e8a91c' : PALETTE.accent;
-    ctx.beginPath();
-    ctx.roundRect(b.x, b.y, b.w, b.h, 10);
-    ctx.fill();
-    ctx.fillStyle = '#241a00';
-    ctx.font = 'bold 22px ' + FONT;
-    ctx.fillText('▶  START BUILDING', 640, b.y + 29);
+    // Mode buttons: TOWER or BRIDGE.
+    for (const b of screenButtons('title')) {
+      const hover = game.input.mouse.x >= b.x && game.input.mouse.x <= b.x + b.w &&
+        game.input.mouse.y >= b.y && game.input.mouse.y <= b.y + b.h;
+      ctx.fillStyle = hover ? '#e8a91c' : PALETTE.accent;
+      ctx.beginPath();
+      ctx.roundRect(b.x, b.y, b.w, b.h, 10);
+      ctx.fill();
+      ctx.fillStyle = '#241a00';
+      ctx.font = 'bold 22px ' + FONT;
+      ctx.fillText(b.label, b.x + b.w / 2, b.y + 29);
+    }
     ctx.fillStyle = PALETTE.muted;
     ctx.font = '12px ' + FONT;
-    ctx.fillText('Mouse + keyboard · sound on for the full crash', 640, 574);
+    ctx.fillText('Mouse + keyboard · sound on for the full crash · 1 TOWER · 2 BRIDGE', 640, 574);
   }
 
   _drawResult(game) {
@@ -857,8 +1058,17 @@ export class Renderer {
     ctx.fillStyle = PALETTE.muted;
     ctx.font = '14px ' + FONT;
     ctx.fillText(r.isNewBest ? `★ NEW BEST! (was ${r.prevBest})` : `Best: ${r.best}`, 640, 272);
-    // Stats grid, two columns.
-    const stats = [
+    // Stats grid, two columns — the rows depend on the mode.
+    const stats = r.mode === 'bridge' ? [
+      ['Cart distance', `${r.cartDistanceM.toFixed(1)} m`],
+      ['Flag reached', r.flagReached ? '⚑ YES (+500)' : 'no'],
+      ['Parts intact', `${r.partsIntact} / ${r.partsPlaced}`],
+      ['Parts collapsed', `${r.collapsed}`],
+      ['Bombs set off', `${r.bombsUsed}`],
+      ['Test time', `${r.testSeconds.toFixed(1)} s`],
+      ['Crossed the gap', r.cartCrossed ? 'YES' : 'no'],
+      ['Survived', r.survived ? 'YES' : 'no'],
+    ] : [
       ['Max height', `${r.heightM.toFixed(1)} m`],
       ['Parts intact', `${r.partsIntact} / ${r.partsPlaced}`],
       ['Parts collapsed', `${r.collapsed}`],
