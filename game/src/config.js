@@ -15,6 +15,10 @@ export const LAYOUT = {
   play: { x: 176, y: 56, w: 928, h: 544 },
   toolbar: { x: 176, y: 608, w: 928, h: 48 },
   bottomBar: { x: 0, y: 664, w: 1280, h: 56 },
+  // Left column, stacked inside the goals panel: the checklist (250),
+  // the how-to (220) and the scene presets (110).
+  howto: { x: 8, y: 318, w: 160, h: 220 },
+  scene: { x: 8, y: 546, w: 160, h: 110 },
 };
 
 /** The build zone inside the playfield: ground, walls, star. */
@@ -28,6 +32,20 @@ export const YARD = {
   ballPark: { x: 886, y: 242 },
   ballR: 34,
   chainLen: 300,
+};
+
+/** BRIDGE mode: the chasm in the ground, the flag and the cart's start. */
+export const BRIDGE = {
+  gapLeft: 620, // left edge of the chasm (logical x)
+  gapRight: 860, // right edge of the chasm (logical x) — 12 m wide
+  flag: { x: 960, y: 580 }, // the flag's base, on the far bank
+  cartStart: { x: 320, y: 534 }, // the cart bed's centre at launch
+};
+
+/** The two modes: TOWER (reach the star, survive the ball) and BRIDGE (span the gap, drive the cart to the flag). */
+export const MODES = {
+  tower: { id: 'tower', name: 'TOWER', icon: '🗼' },
+  bridge: { id: 'bridge', name: 'BRIDGE', icon: '🌉' },
 };
 
 /** Parts budget: the player may place at most this many parts. */
@@ -77,8 +95,8 @@ export const PARTS = {
 };
 export const PART_ORDER = ['beam', 'block', 'wheel', 'balloon', 'rope', 'bomb'];
 
-/** Goals checklist (left panel). Each goal is checked live from the run. */
-export const GOALS = [
+/** Goals checklist (left panel) for TOWER mode. Each goal is checked live from the run. */
+export const GOALS_TOWER = [
   { id: 'star', label: 'Reach the STAR', hint: 'top of the yard' },
   { id: 'survive', label: 'Survive the ball', hint: 'tower still standing' },
   { id: 'intact10', label: 'Keep 10+ parts intact', hint: 'after the test' },
@@ -87,12 +105,34 @@ export const GOALS = [
   { id: 'bomb', label: 'Set off a bomb', hint: 'chaos is a tool' },
 ];
 
+/** Goals checklist for BRIDGE mode. */
+export const GOALS_BRIDGE = [
+  { id: 'flag', label: 'Reach the FLAG', hint: 'cart to the far bank' },
+  { id: 'cross', label: 'Cross the gap', hint: 'cart over the chasm' },
+  { id: 'intact8', label: 'Keep 8+ parts intact', hint: 'after the launch' },
+  { id: 'span', label: 'Span 10 m or more', hint: 'bridge length counts' },
+  { id: 'wheels', label: 'Roll it: use a wheel', hint: 'then press LAUNCH' },
+  { id: 'bomb', label: 'Set off a bomb', hint: 'chaos is a tool' },
+];
+
+/** Scene presets: one-click demo builds for the SCENE panel. */
+export const SCENES = [
+  { id: 'tower', label: 'TOWER', mode: 'tower' },
+  { id: 'bridge', label: 'BRIDGE', mode: 'bridge' },
+  { id: 'car', label: 'CAR', mode: null },
+  { id: 'empty', label: 'EMPTY', mode: null },
+];
+
 /**
  * Grade thresholds, deterministic and stated here (results.js applies them):
- *   S — star reached, 12+ parts intact, score 1500+  "LEGENDARY BUILD"
- *   A — star reached, 8+ parts intact              "SOLID ENGINEERING"
- *   B — star reached, or 10+ parts intact          "STOOD ITS GROUND"
- *   C — anything else                               "BACK TO THE DRAWING BOARD"
+ *   TOWER — S: star reached, 12+ parts intact, score 1500+  "LEGENDARY BUILD"
+ *            A: star reached, 8+ parts intact              "SOLID ENGINEERING"
+ *            B: star reached, or 10+ parts intact          "STOOD ITS GROUND"
+ *            C: anything else                               "BACK TO THE DRAWING BOARD"
+ *   BRIDGE — S: flag reached, 10+ parts intact, score 1200+ "LEGENDARY CROSSING"
+ *            A: flag reached, 6+ parts intact               "SOLID SPAN"
+ *            B: flag reached, or 8+ parts intact           "IT HELD... MOSTLY"
+ *            C: anything else                               "BACK TO THE DRAWING BOARD"
  */
 export const GRADES = {
   S: { minScore: 1500, minIntact: 12, needsStar: true, title: 'LEGENDARY BUILD' },
@@ -101,8 +141,24 @@ export const GRADES = {
   C: { title: 'BACK TO THE DRAWING BOARD' },
 };
 
+export const BRIDGE_GRADES = {
+  S: { minScore: 1200, minIntact: 10, needsFlag: true, title: 'LEGENDARY CROSSING' },
+  A: { minIntact: 6, needsFlag: true, title: 'SOLID SPAN' },
+  B: { minIntact: 8, needsFlag: false, title: 'IT HELD... MOSTLY' },
+  C: { title: 'BACK TO THE DRAWING BOARD' },
+};
+
 /** Score: height in metres (20 px = 1 m) is worth 40 a metre, each intact part 25, star 500. */
 export const SCORE = { perMetre: 40, perIntactPart: 25, starBonus: 500, surviveBonus: 150 };
+
+/** Bridge score: distance in metres is worth 25 a metre, each intact part 25, flag 500. */
+export const BRIDGE_SCORE = { perMetre: 25, perIntactPart: 25, flagBonus: 500 };
+
+/** Slow-mo factor: the world runs this much slower while slow-mo is on. */
+export const SLOWMO = 0.35;
+
+/** Wind: the W key cycles 0 → +2 → −2 → 0 m/s; the force is per unit wind. */
+export const WIND = { cycle: [0, 2, -2], force: 0.00025 };
 
 export const PALETTE = {
   skyTop: '#f7b733', skyMid: '#f98a3d', skyLow: '#e85d3d',
@@ -130,6 +186,9 @@ export const TIPS = [
   'TIP: Ropes hang from where you click. Swing a beam into place.',
   'TIP: Bombs go off on a hard hit. Aim the chaos.',
   'TIP: The STAR sits at 23 m. Build tall, then survive the ball.',
+  'TIP: BRIDGE mode — span the gap, then LAUNCH the cart to the flag.',
+  'TIP: S slows time. W changes the wind. Both are real physics.',
+  'TIP: Scene presets build a demo in one click. Test it, then make it yours.',
   'FOREMAN: That tower had better hold, kid. The ball is heavy.',
   'FOREMAN: I have seen prettier collapses. Build it again.',
 ];

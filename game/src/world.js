@@ -3,7 +3,7 @@
 // and the run event log. This module owns the simulation; main.js owns the
 // screens and the loop that steps it.
 
-import { FIELD, LAYOUT, YARD, TEST, SCORE, BUDGET, PARTS } from './config.js';
+import { FIELD, LAYOUT, YARD, BRIDGE, TEST, SCORE, BRIDGE_SCORE, WIND, BUDGET, PARTS } from './config.js';
 import { addPart, removePart, mainBody } from './parts.js';
 import { mulberry32, range } from './random.js';
 
@@ -50,6 +50,20 @@ export class World {
     this.maxHeightM = 0;
     this.settledT = 0;
     this.launched = false;
+    // Mode and bridge state.
+    this.mode = 'tower';
+    this.groundBodies = []; // the static ground slab(s) for the current mode
+    this.groundSlabs = []; // {x, w} rects the renderer draws, one per slab
+    this.cart = null; // the bridge cart: { bed, wheels, bodies, constraints }
+    this.cartDriving = false;
+    this.cartStartX = BRIDGE.cartStart.x;
+    this.maxCartX = this.cartStartX;
+    this.flagReached = false;
+    this.flagFlash = 0;
+    this.cartFell = false;
+    this.cartCrossed = false;
+    // Wind, in m/s: a horizontal force on every free body while non-zero.
+    this.wind = 0;
     this._buildYard();
     this._buildCrane();
     this._wireCollisions();
@@ -59,10 +73,6 @@ export class World {
 
   _buildYard() {
     const p = LAYOUT.play;
-    const ground = Bodies.rectangle(
-      p.x + p.w / 2, YARD.groundY + YARD.groundH / 2, p.w + 40, YARD.groundH,
-      { isStatic: true, friction: 0.9, label: 'ground' },
-    );
     const leftWall = Bodies.rectangle(
       p.x - 10, YARD.groundY - 300, 20, 640,
       { isStatic: true, friction: 0.2, label: 'wall' },
@@ -76,8 +86,43 @@ export class World {
       p.x + p.w / 2, p.y - 12, p.w + 40, 20,
       { isStatic: true, friction: 0.2, label: 'wall' },
     );
-    Composite.add(this.world, [ground, leftWall, rightWall, ceiling]);
-    this.ground = ground;
+    Composite.add(this.world, [leftWall, rightWall, ceiling]);
+    this._buildGround('tower');
+  }
+
+  /** The ground slab(s) for a mode: one slab for TOWER, two slabs with a chasm between them for BRIDGE. */
+  _buildGround(mode) {
+    for (const b of this.groundBodies) Composite.remove(this.world, b);
+    this.groundBodies = [];
+    this.groundSlabs = [];
+    const p = LAYOUT.play;
+    const mk = (x, w) => {
+      const slab = Bodies.rectangle(
+        x + w / 2, YARD.groundY + YARD.groundH / 2, w, YARD.groundH,
+        { isStatic: true, friction: 0.9, label: 'ground' },
+      );
+      this.groundBodies.push(slab);
+      this.groundSlabs.push({ x, w });
+      return slab;
+    };
+    if (mode === 'bridge') {
+      // Left bank: from the playfield's left edge to the chasm.
+      mk(p.x - 20, BRIDGE.gapLeft - (p.x - 20));
+      // Right bank: from the chasm to the playfield's right edge.
+      mk(BRIDGE.gapRight, (p.x + p.w + 20) - BRIDGE.gapRight);
+    } else {
+      mk(p.x - 20, p.w + 40);
+    }
+    Composite.add(this.world, this.groundBodies);
+    this.ground = this.groundBodies[0];
+  }
+
+  /** Switch mode: rebuild the ground, clear the yard and reset the run. */
+  setMode(mode) {
+    if (mode !== 'tower' && mode !== 'bridge') return;
+    this.mode = mode;
+    this.clearAll();
+    this._buildGround(mode);
   }
 
   /** The crane arm and the wrecking ball hanging from it on a chain. */
@@ -174,6 +219,14 @@ export class World {
     this.testTime = 0;
     this.testing = false;
     this.launched = false;
+    this._removeCart();
+    this.cartDriving = false;
+    this.cartStartX = BRIDGE.cartStart.x;
+    this.maxCartX = this.cartStartX;
+    this.flagReached = false;
+    this.flagFlash = 0;
+    this.cartFell = false;
+    this.cartCrossed = false;
     this._parkBall();
   }
 
@@ -199,6 +252,89 @@ export class World {
     this.sfx.whoosh();
     this.onEvent('test', 'TEST started — the wrecking ball swings in!');
     return true;
+  }
+
+  // ---- the bridge cart ---------------------------------------------------
+
+  /** Build the cart: a bed on two driven wheels, parked on the left bank. */
+  spawnCart() {
+    if (this.cart) return this.cart;
+    const s = BRIDGE.cartStart;
+    const bed = Bodies.rectangle(s.x, s.y, 120, 16, {
+      density: 0.002, friction: 0.5, restitution: 0.05, label: 'cart',
+    });
+    const wheelL = Bodies.circle(s.x - 42, s.y + 26, 20, {
+      density: 0.002, friction: 0.6, restitution: 0.2, label: 'cart',
+    });
+    const wheelR = Bodies.circle(s.x + 42, s.y + 26, 20, {
+      density: 0.002, friction: 0.6, restitution: 0.2, label: 'cart',
+    });
+    const axL = Constraint.create({
+      bodyA: bed, pointA: { x: -42, y: 8 },
+      bodyB: wheelL, pointB: { x: 0, y: 0 },
+      stiffness: 1, length: 0,
+    });
+    const axR = Constraint.create({
+      bodyA: bed, pointA: { x: 42, y: 8 },
+      bodyB: wheelR, pointB: { x: 0, y: 0 },
+      stiffness: 1, length: 0,
+    });
+    this.cart = { bed, wheels: [wheelL, wheelR], bodies: [bed, wheelL, wheelR], constraints: [axL, axR] };
+    Composite.add(this.world, [...this.cart.bodies, ...this.cart.constraints]);
+    this.cartStartX = bed.position.x;
+    this.maxCartX = this.cartStartX;
+    return this.cart;
+  }
+
+  _removeCart() {
+    if (!this.cart) return;
+    for (const body of this.cart.bodies) Composite.remove(this.world, body);
+    for (const c of this.cart.constraints) Composite.remove(this.world, c);
+    this.cart = null;
+    this.cartDriving = false;
+  }
+
+  /** BRIDGE test: spawn the cart and drive it for the flag. */
+  startBridge() {
+    if (this.testing || this.mode !== 'bridge') return false;
+    this.spawnCart();
+    this.testing = true;
+    this.testTime = 0;
+    this.settledT = 0;
+    this.cartDriving = true;
+    this.sfx.whoosh();
+    this.onEvent('launch', 'LAUNCH! The cart rolls for the flag');
+    return true;
+  }
+
+  /** True when the bridge run has run its course (flag, fall, time out or settled). */
+  bridgeDone() {
+    if (!this.testing) return false;
+    if (this.flagReached || this.cartFell) return true;
+    if (this.testTime >= TEST.maxSeconds) return true;
+    return this.settledT >= TEST.settleSeconds && this.testTime > TEST.minSeconds;
+  }
+
+  /** The bridge's span: the horizontal extent of parts that cross the chasm, in metres. */
+  bridgeSpanM() {
+    let min = Infinity;
+    let max = -Infinity;
+    for (const part of this.parts) {
+      for (const body of part.bodies) {
+        const b = body.bounds;
+        if (b.max.x < BRIDGE.gapLeft || b.min.x > BRIDGE.gapRight) continue;
+        if (b.min.y > YARD.groundY - 4) continue; // deck-level, not the ground
+        min = Math.min(min, b.min.x);
+        max = Math.max(max, b.max.x);
+      }
+    }
+    if (!isFinite(min)) return 0;
+    return (max - min) / PX_PER_M;
+  }
+
+  /** How far the cart got from its start, in metres. */
+  cartDistanceM() {
+    return Math.max(0, (this.maxCartX - this.cartStartX) / PX_PER_M);
   }
 
   /** Give a wheeled build a shove to the right (LAUNCH). */
@@ -270,6 +406,18 @@ export class World {
         Body.applyForce(body, body.position, { x: 0, y: -0.0015 * body.mass });
       }
     }
+    // Wind: a real horizontal force on every free body (balloons drift most).
+    if (this.wind !== 0) {
+      for (const body of Composite.allBodies(this.world)) {
+        if (body.isStatic) continue;
+        Body.applyForce(body, body.position, { x: this.wind * WIND.force * body.mass, y: 0 });
+      }
+    }
+    // The cart drives: spin the wheels and push the bed along.
+    if (this.cartDriving && this.cart) {
+      for (const wheel of this.cart.wheels) Body.setAngularVelocity(wheel, 0.3);
+      Body.applyForce(this.cart.bed, this.cart.bed.position, { x: 0.004 * this.cart.bed.mass, y: 0 });
+    }
     // Earthquake: small random horizontal nudges while the quake lasts.
     if (this.quakeT > 0) {
       this.quakeT -= dt;
@@ -304,6 +452,7 @@ export class World {
     }
     if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 22);
     if (this.starFlash > 0) this.starFlash -= dt;
+    if (this.flagFlash > 0) this.flagFlash -= dt;
     // Height: the highest structural part (beam, block, wheel, bomb),
     // measured from the ground. Balloons and ropes are lift and rigging, not
     // structure — a lone balloon must not count as a tower.
@@ -316,8 +465,8 @@ export class World {
     }
     const heightM = Math.max(0, (YARD.groundY - top) / PX_PER_M);
     if (heightM > this.maxHeightM) this.maxHeightM = heightM;
-    // Star: reached when any player part comes within the star's glow.
-    if (!this.starReached) {
+    // Star (TOWER only): reached when any player part comes within the star's glow.
+    if (this.mode === 'tower' && !this.starReached) {
       const s = YARD.star;
       for (const part of this.parts) {
         const body = mainBody(part);
@@ -330,6 +479,27 @@ export class World {
         }
       }
     }
+    // Flag, crossing and falling (BRIDGE only): tracked from the cart's bed.
+    if (this.mode === 'bridge' && this.cart) {
+      const bed = this.cart.bed;
+      this.maxCartX = Math.max(this.maxCartX, bed.position.x);
+      if (!this.flagReached) {
+        const f = BRIDGE.flag;
+        if (Math.hypot(bed.position.x - f.x, bed.position.y - (YARD.groundY - 40)) < 70) {
+          this.flagReached = true;
+          this.flagFlash = 1.2;
+          this.cartDriving = false;
+          this.onEvent('flag', 'FLAG REACHED! The cart made it across');
+          this.sfx.fanfare();
+        }
+      }
+      if (bed.position.x > BRIDGE.gapRight + 20) this.cartCrossed = true;
+      if (!this.cartFell && bed.position.y > YARD.groundY + 70) {
+        this.cartFell = true;
+        this.cartDriving = false;
+        this.onEvent('fall', 'The cart fell into the chasm!');
+      }
+    }
     // Test bookkeeping: settle detection and the end of the test.
     if (this.testing) {
       this.testTime += dt;
@@ -337,6 +507,13 @@ export class World {
       let n = 0;
       for (const part of this.parts) {
         for (const body of part.bodies) {
+          speedSum += Math.hypot(body.velocity.x, body.velocity.y);
+          n++;
+        }
+      }
+      // The cart counts too: a cart stopped on the near bank has settled.
+      if (this.cart) {
+        for (const body of this.cart.bodies) {
           speedSum += Math.hypot(body.velocity.x, body.velocity.y);
           n++;
         }
@@ -353,6 +530,7 @@ export class World {
   /** True when the test has run its course (time out or settled). */
   testDone() {
     if (!this.testing) return false;
+    if (this.mode === 'bridge') return this.bridgeDone();
     return this.testTime >= TEST.maxSeconds || this.settledT >= TEST.settleSeconds;
   }
 
@@ -380,8 +558,19 @@ export class World {
     return count;
   }
 
-  /** The run's score: height + intact parts + star + survival. */
+  /** The run's score: height + intact parts + star + survival (TOWER), or distance + intact parts + flag (BRIDGE). */
   computeScore() {
+    if (this.mode === 'bridge') {
+      const distanceM = this.cartDistanceM();
+      const distanceScore = Math.round(distanceM * BRIDGE_SCORE.perMetre);
+      const intact = this.intactParts();
+      const intactScore = intact * BRIDGE_SCORE.perIntactPart;
+      const flagScore = this.flagReached ? BRIDGE_SCORE.flagBonus : 0;
+      return {
+        total: distanceScore + intactScore + flagScore,
+        distanceM, distanceScore, intact, intactScore, flagScore,
+      };
+    }
     const heightScore = Math.round(this.maxHeightM * SCORE.perMetre);
     const intact = this.intactParts();
     const intactScore = intact * SCORE.perIntactPart;
@@ -393,8 +582,9 @@ export class World {
     };
   }
 
-  /** Did the tower survive: at least half the parts intact and still tall? */
+  /** Did the run survive: tower still half-standing (TOWER), or the flag reached (BRIDGE)? */
   survived() {
+    if (this.mode === 'bridge') return this.flagReached;
     return this.parts.length > 0 && this.intactParts() >= Math.ceil(this.parts.length / 2);
   }
 }
