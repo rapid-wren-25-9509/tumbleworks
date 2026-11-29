@@ -293,14 +293,15 @@ export class Renderer {
     const cart = game.world.cart;
     if (!cart) return;
     for (const body of cart.bodies) {
-      const isWheel = body.circleRadius === 20;
+      const isWheel = body.circleRadius !== undefined;
       ctx.save();
       ctx.translate(body.position.x, body.position.y);
       ctx.rotate(body.angle);
       if (isWheel) {
+        const r = body.circleRadius;
         ctx.fillStyle = '#3d3d46';
         ctx.beginPath();
-        ctx.arc(0, 0, 20, 0, Math.PI * 2);
+        ctx.arc(0, 0, r, 0, Math.PI * 2);
         ctx.fill();
         ctx.strokeStyle = '#15151a';
         ctx.lineWidth = 3;
@@ -315,7 +316,7 @@ export class Renderer {
           const a = (i * Math.PI) / 2;
           ctx.beginPath();
           ctx.moveTo(Math.cos(a) * 8, Math.sin(a) * 8);
-          ctx.lineTo(Math.cos(a) * 18, Math.sin(a) * 18);
+          ctx.lineTo(Math.cos(a) * (r - 2), Math.sin(a) * (r - 2));
           ctx.stroke();
         }
       } else {

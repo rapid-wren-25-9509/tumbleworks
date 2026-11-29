@@ -95,21 +95,36 @@ export function buildStarTower(game) {
 }
 
 /**
- * A pre-built bridge across the chasm: four overlapping deck beams spanning
- * the gap, pinned down by anchor blocks on both banks. 8 parts.
+ * A pre-built bridge across the chasm: six deck beams with a 22 px overlap
+ * at the seams, welded into one rigid span and bolted to both banks. The
+ * welds are what keep it standing: unwelded beams slide off the banks and
+ * the cart falls through (found by the self-test). The player can delete
+ * any beam — its welds go with it — and build their own bridge instead.
+ * 6 parts.
  */
 export function buildPresetBridge(game) {
   const g = YARD.groundY;
-  // Deck beams, overlapping 12 px at the seams, ends resting on the banks.
-  place(game, 'beam', 590, g - 8);
-  place(game, 'beam', 690, g - 8);
-  place(game, 'beam', 790, g - 8);
-  place(game, 'beam', 890, g - 8);
-  // Anchor blocks on top of the deck ends, pinning it to the banks.
-  place(game, 'block', 560, g - 44);
-  place(game, 'block', 616, g - 44);
-  place(game, 'block', 864, g - 44);
-  place(game, 'block', 920, g - 44);
+  const w = game.world;
+  // Deck beams, overlapping 22 px at the seams, ends resting on the banks.
+  const b1 = place(game, 'beam', 530, g - 8);
+  const b2 = place(game, 'beam', 620, g - 8);
+  const b3 = place(game, 'beam', 710, g - 8);
+  const b4 = place(game, 'beam', 800, g - 8);
+  const b5 = place(game, 'beam', 890, g - 8);
+  const b6 = place(game, 'beam', 980, g - 8);
+  // Weld the seams: TWO welds per seam (top and bottom of the overlap).
+  // One weld per seam is a hinge — the deck folded at the joints under the
+  // cart (found by the self-test: 2 beams collapsed). Two welds 14 px apart
+  // make the joint rigid, so the six beams act as one span.
+  const beams = [b1, b2, b3, b4, b5, b6].map((p) => p.bodies[0]);
+  for (let i = 0; i < beams.length - 1; i++) {
+    w.weldBodies(beams[i], { x: 56, y: -7 }, beams[i + 1], { x: -56, y: -7 }, 22);
+    w.weldBodies(beams[i], { x: 56, y: 7 }, beams[i + 1], { x: -56, y: 7 }, 22);
+  }
+  // Bolt the deck's ends to the banks (one point each end is enough once
+  // the seams are rigid: the span cannot pivot around two far-apart points).
+  w.weldToPoint(beams[0], { x: -56, y: 0 }, 474, g - 8);
+  w.weldToPoint(beams[5], { x: 56, y: 0 }, 1036, g - 8);
   stepN(game, 90);
 }
 
@@ -299,7 +314,7 @@ export function runSelfTest(game) {
     // 8. Bridge run: preset bridge, launch the cart, it crosses to the flag.
     game.setMode('bridge');
     const presetParts = applyPreset(game, 'bridge');
-    check('bridge preset places 8 parts', presetParts === 8, `${presetParts} parts`);
+    check('bridge preset places 6 parts', presetParts === 6, `${presetParts} parts`);
     check('bridge spans the gap', game.world.bridgeSpanM() >= 10,
       `span=${game.world.bridgeSpanM().toFixed(1)} m`);
     const launched = game.world.startBridge();

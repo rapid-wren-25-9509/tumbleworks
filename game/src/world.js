@@ -54,6 +54,7 @@ export class World {
     this.mode = 'tower';
     this.groundBodies = []; // the static ground slab(s) for the current mode
     this.groundSlabs = []; // {x, w} rects the renderer draws, one per slab
+    this.welds = []; // stiff constraints that bolt preset builds together
     this.cart = null; // the bridge cart: { bed, wheels, bodies, constraints }
     this.cartDriving = false;
     this.cartStartX = BRIDGE.cartStart.x;
@@ -125,7 +126,42 @@ export class World {
     this._buildGround(mode);
   }
 
-  /** The crane arm and the wrecking ball hanging from it on a chain. */
+  /** Bolt two bodies together at the given body-local points, holding them `length` apart. */
+  weldBodies(bodyA, pointA, bodyB, pointB, length) {
+    const c = Constraint.create({
+      bodyA, pointA, bodyB, pointB,
+      stiffness: 1, length,
+    });
+    Composite.add(this.world, c);
+    this.welds.push({ constraint: c, bodies: [bodyA, bodyB] });
+    return c;
+  }
+
+  /** Bolt a body to a fixed world point (its body-local point stays there). */
+  weldToPoint(body, pointB, x, y) {
+    const c = Constraint.create({
+      pointA: { x, y }, bodyB: body, pointB,
+      stiffness: 1, length: 0,
+    });
+    Composite.add(this.world, c);
+    this.welds.push({ constraint: c, bodies: [body] });
+    return c;
+  }
+
+  /** Drop every weld touching any of these bodies (a deleted part takes its welds with it). */
+  _dropWeldsFor(bodies) {
+    for (let i = this.welds.length - 1; i >= 0; i--) {
+      if (this.welds[i].bodies.some((b) => bodies.includes(b))) {
+        Composite.remove(this.world, this.welds[i].constraint);
+        this.welds.splice(i, 1);
+      }
+    }
+  }
+
+  _dropAllWelds() {
+    for (const w of this.welds) Composite.remove(this.world, w.constraint);
+    this.welds = [];
+  }
   _buildCrane() {
     const pivot = YARD.cranePivot;
     this.ball = Bodies.circle(
@@ -195,6 +231,7 @@ export class World {
       for (const body of part.bodies) {
         if (window.Matter.Bounds.contains(body.bounds, { x, y }) &&
             window.Matter.Vertices.contains(body.vertices, { x, y })) {
+          this._dropWeldsFor(part.bodies);
           removePart(this.world, part);
           this.parts.splice(i, 1);
           this.sfx.remove();
@@ -210,6 +247,7 @@ export class World {
     for (const part of [...this.parts]) removePart(this.world, part);
     this.parts = [];
     this.particles = [];
+    this._dropAllWelds();
     this.starReached = false;
     this.starFlash = 0;
     this.ballHits = 0;
@@ -260,22 +298,31 @@ export class World {
   spawnCart() {
     if (this.cart) return this.cart;
     const s = BRIDGE.cartStart;
+    // One shared collision group so the bed and wheels never push each other apart.
+    const group = Body.nextGroup(true);
     const bed = Bodies.rectangle(s.x, s.y, 120, 16, {
       density: 0.002, friction: 0.5, restitution: 0.05, label: 'cart',
+      collisionFilter: { group },
     });
-    const wheelL = Bodies.circle(s.x - 42, s.y + 26, 20, {
-      density: 0.002, friction: 0.6, restitution: 0.2, label: 'cart',
+    // Big wheels (r 26) so the 16 px deck step is an easy climb (step/radius
+    // 0.62, not 0.8). They sit 18 px below the bed's centre, touching the
+    // ground; the axle pins each wheel centre exactly to the bed's
+    // (±42, +18) point, so nothing yanks the cart at spawn.
+    const wheelL = Bodies.circle(s.x - 42, s.y + 18, 26, {
+      density: 0.002, friction: 0.8, restitution: 0.2, label: 'cart',
+      collisionFilter: { group },
     });
-    const wheelR = Bodies.circle(s.x + 42, s.y + 26, 20, {
-      density: 0.002, friction: 0.6, restitution: 0.2, label: 'cart',
+    const wheelR = Bodies.circle(s.x + 42, s.y + 18, 26, {
+      density: 0.002, friction: 0.8, restitution: 0.2, label: 'cart',
+      collisionFilter: { group },
     });
     const axL = Constraint.create({
-      bodyA: bed, pointA: { x: -42, y: 8 },
+      bodyA: bed, pointA: { x: -42, y: 18 },
       bodyB: wheelL, pointB: { x: 0, y: 0 },
       stiffness: 1, length: 0,
     });
     const axR = Constraint.create({
-      bodyA: bed, pointA: { x: 42, y: 8 },
+      bodyA: bed, pointA: { x: 42, y: 18 },
       bodyB: wheelR, pointB: { x: 0, y: 0 },
       stiffness: 1, length: 0,
     });
@@ -413,10 +460,13 @@ export class World {
         Body.applyForce(body, body.position, { x: this.wind * WIND.force * body.mass, y: 0 });
       }
     }
-    // The cart drives: spin the wheels and push the bed along.
+    // The cart drives: spin the wheels and push the bed along. Strong
+    // enough to climb the deck's 16 px step, gentle enough not to launch
+    // off it — a fast cart goes airborne at the step and flies over the
+    // gap instead of rolling across the bridge.
     if (this.cartDriving && this.cart) {
-      for (const wheel of this.cart.wheels) Body.setAngularVelocity(wheel, 0.3);
-      Body.applyForce(this.cart.bed, this.cart.bed.position, { x: 0.004 * this.cart.bed.mass, y: 0 });
+      for (const wheel of this.cart.wheels) Body.setAngularVelocity(wheel, 0.15);
+      Body.applyForce(this.cart.bed, this.cart.bed.position, { x: 0.001 * this.cart.bed.mass, y: 0 });
     }
     // Earthquake: small random horizontal nudges while the quake lasts.
     if (this.quakeT > 0) {

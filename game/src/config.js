@@ -39,7 +39,7 @@ export const BRIDGE = {
   gapLeft: 620, // left edge of the chasm (logical x)
   gapRight: 860, // right edge of the chasm (logical x) — 12 m wide
   flag: { x: 960, y: 580 }, // the flag's base, on the far bank
-  cartStart: { x: 320, y: 534 }, // the cart bed's centre at launch
+  cartStart: { x: 320, y: 536 }, // the cart bed's centre at launch (wheels touch the ground)
 };
 
 /** The two modes: TOWER (reach the star, survive the ball) and BRIDGE (span the gap, drive the cart to the flag). */
