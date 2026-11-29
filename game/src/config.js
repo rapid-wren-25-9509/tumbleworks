@@ -22,9 +22,12 @@ export const YARD = {
   groundY: 580, // top of the ground slab inside the playfield
   groundH: 20,
   star: { x: 640, y: 118, r: 26 },
-  cranePivot: { x: 1058, y: 92 },
+  // The crane's trolley hangs at top-centre so the ball swings through the
+  // tower; the ball parks up-right at one chain-length from the pivot.
+  cranePivot: { x: 640, y: 70 },
+  ballPark: { x: 886, y: 242 },
   ballR: 34,
-  chainLen: 250,
+  chainLen: 300,
 };
 
 /** Parts budget: the player may place at most this many parts. */

@@ -90,12 +90,13 @@ class Game {
 
   finishTest() {
     const score = this.world.computeScore();
+    const prevBest = this.best;
     const isNewBest = score.total > this.best;
     if (isNewBest) {
       this.best = score.total;
       this._saveBest();
     }
-    this.result = buildResult(this.world, this.runLog, score, this.best, isNewBest);
+    this.result = buildResult(this.world, this.runLog, score, this.best, isNewBest, prevBest);
     this.screen = 'result';
     this.log('end', `Test over — score ${score.total}, grade ${this.result.grade}.`);
     if (this.result.grade === 'C') this.sfx.sadTrombone();

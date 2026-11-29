@@ -31,7 +31,7 @@ export const GRADE_STYLE = {
  * `best` is the stored best score; `isNewBest` is set by the caller after it
  * updates storage.
  */
-export function buildResult(world, runLog, score, best, isNewBest) {
+export function buildResult(world, runLog, score, best, isNewBest, prevBest) {
   const grade = computeGrade({
     starReached: world.starReached,
     intact: score.intact,
@@ -43,6 +43,7 @@ export function buildResult(world, runLog, score, best, isNewBest) {
     gradeBlurb: GRADE_STYLE[grade].blurb,
     score: score.total,
     best,
+    prevBest: prevBest ?? best,
     isNewBest,
     heightM: world.maxHeightM,
     partsPlaced: world.parts.length + world.bombsUsed,

@@ -143,9 +143,9 @@ export class Renderer {
     // Mast at the playfield's right edge and the jib across the top.
     ctx.fillStyle = PALETTE.crane;
     ctx.fillRect(1088, 56, 16, 120);
-    ctx.fillRect(640, 58, 464, 14);
+    ctx.fillRect(300, 58, 804, 14);
     ctx.fillStyle = PALETTE.craneDark;
-    ctx.fillRect(640, 58, 464, 4);
+    ctx.fillRect(300, 58, 804, 4);
     // Diagonal support cables from the mast top to the jib.
     ctx.strokeStyle = '#7a5b12';
     ctx.lineWidth = 2;
@@ -154,18 +154,22 @@ export class Renderer {
     ctx.lineTo(760, 72);
     ctx.moveTo(1096, 60);
     ctx.lineTo(980, 72);
+    ctx.moveTo(1096, 60);
+    ctx.lineTo(420, 72);
     ctx.stroke();
     // Counterweight block on the jib's right end.
     ctx.fillStyle = '#8a8f98';
     ctx.fillRect(1078, 72, 26, 26);
-    // Operator cab.
+    // Operator cab under the jib.
     ctx.fillStyle = '#2b2f3a';
     ctx.fillRect(1052, 72, 24, 20);
     ctx.fillStyle = '#9fd8ef';
     ctx.fillRect(1056, 75, 16, 10);
-    // The pivot trolley the chain hangs from.
+    // The pivot trolley the chain hangs from, at top-centre.
     ctx.fillStyle = '#20242e';
     ctx.fillRect(pivot.x - 10, pivot.y - 12, 20, 12);
+    ctx.fillStyle = PALETTE.crane;
+    ctx.fillRect(pivot.x - 14, pivot.y - 16, 28, 6);
   }
 
   _drawStar(game) {
@@ -558,20 +562,21 @@ export class Renderer {
     this._panel(p.x, p.y + 262, p.w, 338, '❓ HOW TO PLAY');
     const lines = [
       '1. Pick a part below,',
-      '   click the yard to place it.',
-      '2. R rotates. Right-click',
-      '   removes a part.',
-      '3. Build a tower to the',
-      '   STAR at the top.',
-      '4. Press TEST (Space) —',
-      '   the wrecking ball swings in.',
-      '5. Survive it. Score = height',
-      '   + parts intact + star.',
+      '   click the yard.',
+      '2. R rotates.',
+      '   Right-click removes.',
+      '3. Build a tower to',
+      '   the STAR at the top.',
+      '4. Press TEST (Space):',
+      '   the ball swings in.',
+      '5. Survive it. Score',
+      '   = height + parts',
+      '   + star bonus.',
       '',
-      'Wheels roll: build a cart,',
-      'then LAUNCH it during the test.',
-      'Balloons lift. Ropes hang.',
-      'Bombs boom on a hard hit.',
+      'Wheels roll: build a',
+      'cart, then LAUNCH it.',
+      'Balloons lift.',
+      'Bombs boom on impact.',
     ];
     ctx.fillStyle = PALETTE.text;
     ctx.font = '12px ' + FONT;
@@ -611,7 +616,7 @@ export class Renderer {
     const ballSpeed = Math.hypot(w.ball.velocity.x, w.ball.velocity.y);
     const rows = [
       ['Bodies', `${bodies}`],
-      ['Ball speed', `${ballSpeed.toFixed(1)} m/s`],
+      ['Ball speed', `${(ballSpeed * 60 / PX_PER_M).toFixed(1)} m/s`],
       ['Ball hits', `${w.ballHits}`],
       ['Collapsed', `${w.collapsedParts()}`],
       ['Intact', `${w.intactParts()}/${w.parts.length}`],
@@ -758,7 +763,7 @@ export class Renderer {
     // Title panel.
     ctx.fillStyle = 'rgba(20, 24, 34, 0.92)';
     ctx.beginPath();
-    ctx.roundRect(290, 96, 700, 470, 16);
+    ctx.roundRect(290, 88, 700, 496, 16);
     ctx.fill();
     ctx.strokeStyle = PALETTE.accent;
     ctx.lineWidth = 2;
@@ -767,14 +772,14 @@ export class Renderer {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = PALETTE.accent;
     ctx.font = 'bold 64px ' + FONT;
-    ctx.fillText('🏗 TUMBLEWORKS', 640, 170);
+    ctx.fillText('🏗 TUMBLEWORKS', 640, 162);
     ctx.fillStyle = PALETTE.text;
     ctx.font = 'bold 24px ' + FONT;
-    ctx.fillText('Build It, Break It', 640, 222);
+    ctx.fillText('Build It, Break It', 640, 214);
     ctx.fillStyle = PALETTE.muted;
     ctx.font = '15px ' + FONT;
-    ctx.fillText('A 2D physics sandbox. Stack a tower to the STAR,', 640, 262);
-    ctx.fillText('then survive the wrecking ball.', 640, 286);
+    ctx.fillText('A 2D physics sandbox. Stack a tower to the STAR,', 640, 254);
+    ctx.fillText('then survive the wrecking ball.', 640, 278);
     // How-to, three columns.
     const cols = [
       ['① BUILD', 'Pick parts, click', 'the yard to place.', 'R rotates.'],
@@ -785,15 +790,15 @@ export class Renderer {
       const x = 400 + i * 180;
       ctx.fillStyle = PALETTE.accent;
       ctx.font = 'bold 15px ' + FONT;
-      ctx.fillText(h, x, 330);
+      ctx.fillText(h, x, 322);
       ctx.fillStyle = PALETTE.text;
       ctx.font = '13px ' + FONT;
-      lines.forEach((line, j) => ctx.fillText(line, x, 356 + j * 20));
+      lines.forEach((line, j) => ctx.fillText(line, x, 348 + j * 20));
     });
     // Best score.
     ctx.fillStyle = PALETTE.muted;
     ctx.font = '14px ' + FONT;
-    ctx.fillText(game.best > 0 ? `BEST SCORE: ${game.best}` : 'No best score yet — be the first.', 640, 440);
+    ctx.fillText(game.best > 0 ? `BEST SCORE: ${game.best}` : 'No best score yet — be the first.', 640, 432);
     // START button.
     const b = screenButtons('title')[0];
     const hover = game.input.mouse.x >= b.x && game.input.mouse.x <= b.x + b.w &&
@@ -807,7 +812,7 @@ export class Renderer {
     ctx.fillText('▶  START BUILDING', 640, b.y + 29);
     ctx.fillStyle = PALETTE.muted;
     ctx.font = '12px ' + FONT;
-    ctx.fillText('Mouse + keyboard · sound on for the full crash', 640, 596);
+    ctx.fillText('Mouse + keyboard · sound on for the full crash', 640, 574);
   }
 
   _drawResult(game) {
@@ -849,8 +854,9 @@ export class Renderer {
     ctx.font = 'bold 30px ' + FONT;
     ctx.fillText(`SCORE  ${r.score}`, 640, 246);
     ctx.font = '14px ' + FONT;
-    ctx.fillStyle = r.isNewBest ? PALETTE.accent : PALETTE.muted;
-    ctx.fillText(r.isNewBest ? `★ NEW BEST! (was ${r.best})` : `Best: ${r.best}`, 640, 272);
+    ctx.fillStyle = PALETTE.muted;
+    ctx.font = '14px ' + FONT;
+    ctx.fillText(r.isNewBest ? `★ NEW BEST! (was ${r.prevBest})` : `Best: ${r.best}`, 640, 272);
     // Stats grid, two columns.
     const stats = [
       ['Max height', `${r.heightM.toFixed(1)} m`],

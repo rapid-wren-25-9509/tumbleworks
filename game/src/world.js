@@ -71,7 +71,12 @@ export class World {
       p.x + p.w + 10, YARD.groundY - 300, 20, 640,
       { isStatic: true, friction: 0.2, label: 'wall' },
     );
-    Composite.add(this.world, [ground, leftWall, rightWall]);
+    // A ceiling keeps balloons (and anything thrown) inside the yard.
+    const ceiling = Bodies.rectangle(
+      p.x + p.w / 2, p.y - 12, p.w + 40, 20,
+      { isStatic: true, friction: 0.2, label: 'wall' },
+    );
+    Composite.add(this.world, [ground, leftWall, rightWall, ceiling]);
     this.ground = ground;
   }
 
@@ -88,7 +93,7 @@ export class World {
       stiffness: 1, length: YARD.chainLen,
     });
     // Park the ball up and out of the way until the test starts.
-    Body.setPosition(this.ball, { x: pivot.x - 40, y: pivot.y + YARD.chainLen - 120 });
+    Body.setPosition(this.ball, { x: YARD.ballPark.x, y: YARD.ballPark.y });
     Body.setStatic(this.ball, true);
     Composite.add(this.world, [this.ball, this.chain]);
   }
@@ -107,8 +112,10 @@ export class World {
           this.ballHits++;
           this.shake = Math.min(14, this.shake + rel * 0.9);
           this.sfx.thud(rel / 14);
-          this._burst((a.label === 'ball' ? b : a).position, '#ffc93d', 10, 3);
-          this.onEvent('hit', `Wrecking ball smashed into the tower (hit #${this.ballHits})`);
+          const hitBody = a.label === 'ball' ? b : a;
+          const hitKind = hitBody.label.replace('part:', '').toUpperCase();
+          this._burst(hitBody.position, '#ffc93d', 10, 3);
+          this.onEvent('hit', `Wrecking ball smashed a ${hitKind} (hit #${this.ballHits})`);
         } else if (rel > 6 && (labels.some((l) => l.startsWith('part:')))) {
           // A hard part-on-part or part-on-ground crash.
           this.shake = Math.min(10, this.shake + rel * 0.35);
@@ -171,9 +178,8 @@ export class World {
   }
 
   _parkBall() {
-    const pivot = YARD.cranePivot;
     Body.setStatic(this.ball, true);
-    Body.setPosition(this.ball, { x: pivot.x - 40, y: pivot.y + YARD.chainLen - 120 });
+    Body.setPosition(this.ball, { x: YARD.ballPark.x, y: YARD.ballPark.y });
     Body.setVelocity(this.ball, { x: 0, y: 0 });
     Body.setAngularVelocity(this.ball, 0);
   }
@@ -186,9 +192,10 @@ export class World {
     this.settledT = 0;
     this.quakeT = TEST.quakeSeconds;
     Body.setStatic(this.ball, false);
-    // Swing the ball toward the tower: up and to the left, hard.
-    Body.setPosition(this.ball, { x: YARD.cranePivot.x + 150, y: YARD.cranePivot.y + 60 });
-    Body.setVelocity(this.ball, { x: -16, y: 2 });
+    // Release the ball from its parked spot with a hard shove toward the
+    // tower: it swings down through the build zone on its chain.
+    Body.setPosition(this.ball, { x: YARD.ballPark.x, y: YARD.ballPark.y });
+    Body.setVelocity(this.ball, { x: -14, y: 1 });
     this.sfx.whoosh();
     this.onEvent('test', 'TEST started — the wrecking ball swings in!');
     return true;
@@ -260,7 +267,7 @@ export class World {
     for (const part of this.parts) {
       if (part.kind !== 'balloon') continue;
       for (const body of part.bodies) {
-        Body.applyForce(body, body.position, { x: 0, y: -0.0016 * body.mass });
+        Body.applyForce(body, body.position, { x: 0, y: -0.0015 * body.mass });
       }
     }
     // Earthquake: small random horizontal nudges while the quake lasts.
@@ -297,9 +304,12 @@ export class World {
     }
     if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 22);
     if (this.starFlash > 0) this.starFlash -= dt;
-    // Height: the highest player part, measured from the ground.
+    // Height: the highest structural part (beam, block, wheel, bomb),
+    // measured from the ground. Balloons and ropes are lift and rigging, not
+    // structure — a lone balloon must not count as a tower.
     let top = YARD.groundY;
     for (const part of this.parts) {
+      if (part.kind === 'balloon' || part.kind === 'rope') continue;
       for (const body of part.bodies) {
         top = Math.min(top, body.bounds.min.y);
       }

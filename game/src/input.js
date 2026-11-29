@@ -36,7 +36,7 @@ export function launchButton() {
 /** The big buttons on the title and result screens (logical coords). */
 export function screenButtons(screen) {
   if (screen === 'title') {
-    return [{ id: 'start', label: 'START BUILDING', x: 490, y: 520, w: 300, h: 56 }];
+    return [{ id: 'start', label: 'START BUILDING', x: 490, y: 500, w: 300, h: 56 }];
   }
   if (screen === 'result') {
     return [
